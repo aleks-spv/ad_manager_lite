@@ -7,6 +7,7 @@ LOG_DIR="$REPO_ROOT/build-env/logs"
 LOG_FILE="$LOG_DIR/build-$(date +%Y%m%d-%H%M%S).log"
 
 mkdir -p "$LOG_DIR"
+mkdir -p "$REPO_ROOT/build-env/home"
 
 docker image inspect "$IMAGE" >/dev/null 2>&1 || docker build -t "$IMAGE" "$REPO_ROOT/build-env"
 
@@ -19,6 +20,7 @@ docker run --rm \
   -v "$REPO_ROOT:/work" \
   -w /work \
   -e GRADLE_USER_HOME=/work/build-env/.gradle \
+  -e HOME=/work/build-env/home \
   "$IMAGE" \
   gradle assembleDebug --no-daemon --stacktrace --info "$@" 2>&1 | tee "$LOG_FILE"
 
