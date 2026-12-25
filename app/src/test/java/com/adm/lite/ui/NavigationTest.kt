@@ -74,9 +74,11 @@ class NavigationTest {
         type("Login", "admin@corp.local")
         rule.onNodeWithText("Save").performClick()
 
-        waitFor("Office")
+        // "Office" alone also matches the text field of the editor that is still closing.
+        waitFor("dc01.corp.local:636")
         rule.onNodeWithText("Office").performClick()
         waitFor("Disconnected")
+        waitFor("Base DN")
         rule.onNodeWithText("dc01.corp.local:636").assertIsDisplayed()
 
         rule.onNodeWithContentDescription("Back").performClick()
