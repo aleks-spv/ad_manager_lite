@@ -32,6 +32,7 @@ import com.adm.lite.model.AdError
 import com.adm.lite.model.AdGroup
 import com.adm.lite.model.AdUser
 import com.adm.lite.model.TlsMode
+import kotlinx.coroutines.flow.first
 
 /**
  * Facade over LDAP session and use cases. Enforces app-level security constraints
@@ -92,7 +93,7 @@ class DirectoryRepository(
                 AdError(AdError.Kind.NOT_FOUND, null, null, "Server not found: $serverId")
             )
 
-        val settings = settingsStore.settingsState.value
+        val settings = settingsStore.settings.first()
 
         if (settings.requireSecureChannelForPassword && server.tlsMode == TlsMode.PLAIN) {
             return Result.failure(

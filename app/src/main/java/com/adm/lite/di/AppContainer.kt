@@ -26,6 +26,7 @@ import com.adm.lite.data.db.AdmDatabase
 import com.adm.lite.data.prefs.SettingsStore
 import com.adm.lite.data.repo.DirectoryRepository
 import com.adm.lite.data.repo.ServerRepository
+import com.adm.lite.data.update.UpdateChecker
 import com.adm.lite.ldap.LdapConnectionFactory
 import com.adm.lite.ldap.LdapErrorMapper
 import com.adm.lite.ldap.LdapSession
@@ -49,20 +50,16 @@ class AppContainer(context: Context) {
         File(context.filesDir, "credentials.preferences_pb")
     }
 
-    /**
-     * Application-lifetime scope. Used to keep [SettingsStore.settingsState] warm so
-     * settings lookups do not re-read the DataStore file on every call.
-     */
-    internal val appScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Default
-    )
-
     val database: AdmDatabase by lazy {
         AdmDatabase.build(context)
     }
 
     val settingsStore: SettingsStore by lazy {
-        SettingsStore(settingsDataStore, appScope)
+        SettingsStore(settingsDataStore)
+    }
+
+    val updateChecker: UpdateChecker by lazy {
+        UpdateChecker(settingsStore)
     }
 
     private val credentialCodec by lazy {

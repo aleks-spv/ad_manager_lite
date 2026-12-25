@@ -76,6 +76,8 @@ import com.adm.lite.ui.common.SectionTitle
 import com.adm.lite.ui.common.screenBarColors
 import com.adm.lite.ui.common.screenColor
 import com.adm.lite.ui.common.segmentColors
+import com.adm.lite.ui.update.UpdateDialog
+import com.adm.lite.ui.update.UpdateViewModel
 import java.io.IOException
 import java.security.cert.CertificateException
 import java.text.DateFormat
@@ -89,7 +91,8 @@ import kotlinx.coroutines.withContext
 fun SettingsScreen(
     onBack: () -> Unit,
     factory: ViewModelProvider.Factory,
-    viewModel: SettingsViewModel = viewModel(factory = factory)
+    viewModel: SettingsViewModel = viewModel(factory = factory),
+    updateViewModel: UpdateViewModel = viewModel(factory = factory)
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -123,14 +126,7 @@ fun SettingsScreen(
                 SecuritySection(state, viewModel, snackbar)
                 NetworkSection(state, viewModel)
                 DataSection(viewModel, snackbar)
-                Text(
-                    text = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(top = 32.dp)
-                )
+                AboutSection(updateViewModel, snackbar)
             }
         }
     }
@@ -371,6 +367,41 @@ private fun DataSection(viewModel: SettingsViewModel, snackbar: SnackbarHostStat
             Text(stringResource(R.string.settings_import))
         }
     }
+}
+
+@Composable
+private fun AboutSection(viewModel: UpdateViewModel, snackbar: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
+    val resources = LocalResources.current
+    var checking by remember { mutableStateOf(false) }
+
+    SectionTitle(R.string.settings_about)
+    SegmentedListItem(
+        colors = segmentColors(),
+        enabled = !checking,
+        onClick = {
+            checking = true
+            scope.launch {
+                val result = viewModel.check()
+                checking = false
+                // A found update is shown by the dialog below.
+                result.fold(
+                    onSuccess = { if (it == null) snackbar.showSnackbar(resources.getString(R.string.update_none)) },
+                    onFailure = { snackbar.showSnackbar(resources.getString(R.string.update_error, it.message)) }
+                )
+            }
+        },
+        shapes = ListItemDefaults.segmentedShapes(0, 1),
+        supportingContent = {
+            Text(
+                if (checking) stringResource(R.string.update_checking)
+                else stringResource(R.string.settings_version, BuildConfig.VERSION_NAME)
+            )
+        }
+    ) {
+        Text(stringResource(R.string.update_check))
+    }
+    UpdateDialog(viewModel)
 }
 
 private suspend fun ContentResolver.readAll(uri: Uri): ByteArray = withContext(Dispatchers.IO) {

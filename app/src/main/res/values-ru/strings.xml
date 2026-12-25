@@ -110,6 +110,17 @@
     <string name="import_success">Импортировано серверов: %1$d</string>
     <string name="import_error">Ошибка импорта: %1$s</string>
 
+    <!-- Settings - About and updates -->
+    <string name="settings_about">О приложении</string>
+    <string name="settings_version">Версия %1$s</string>
+    <string name="update_check">Проверить обновления</string>
+    <string name="update_checking">Проверяю…</string>
+    <string name="update_none">У вас последняя версия</string>
+    <string name="update_error">Не удалось проверить обновления: %1$s</string>
+    <string name="update_title">Доступна версия %1$s</string>
+    <string name="update_download">Скачать</string>
+    <string name="update_later">Позже</string>
+
     <!-- Errors -->
     <string name="error_already_exists">Уже существует или уже состоит в группе</string>
     <string name="error_invalid_credentials">Неверные учётные данные</string>

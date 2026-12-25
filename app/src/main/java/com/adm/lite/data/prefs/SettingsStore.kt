@@ -22,17 +22,13 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.IOException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
 val TIMEOUT_RANGE_MS = 1_000..120_000
 
@@ -53,14 +49,8 @@ data class AppSettings(
  * itself will still refuse to write `unicodePwd` over an unencrypted connection
  * (except AD LDS with `fAllowPasswordOperationsOverNonSecureConnection`).
  * The UI displays a warning when this is disabled.
- *
- * @param scope long-lived scope used to keep [settingsState] warm. Production code
- *   passes the application scope from `AppContainer`; tests rely on the default.
  */
-class SettingsStore(
-    private val dataStore: DataStore<Preferences>,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-) {
+class SettingsStore(private val dataStore: DataStore<Preferences>) {
 
     private object Keys {
         val REQUIRE_SECURE_CHANNEL = booleanPreferencesKey("require_secure_channel")
@@ -68,10 +58,11 @@ class SettingsStore(
         val RESPONSE_TIMEOUT = intPreferencesKey("response_timeout_ms")
         val CUSTOM_CA_PEM = stringPreferencesKey("custom_ca_pem")
         val TRUST_ALL_CERTS = booleanPreferencesKey("trust_all_certificates")
+        val LAST_UPDATE_CHECK = longPreferencesKey("last_update_check")
     }
 
     /**
-     * Settings stream.
+     * Preferences stream.
      *
      * A corrupted or unreadable `preferences_pb` file surfaces as an
      * [IOException] on the DataStore flow, which would otherwise propagate to
@@ -81,7 +72,7 @@ class SettingsStore(
      * fall back to default preferences here; any other exception is fatal and
      * is rethrown.
      */
-    val settings: Flow<AppSettings> = dataStore.data
+    private val preferences: Flow<Preferences> = dataStore.data
         .catch { exception ->
             if (exception is IOException) {
                 emit(emptyPreferences())
@@ -89,6 +80,8 @@ class SettingsStore(
                 throw exception
             }
         }
+
+    val settings: Flow<AppSettings> = preferences
         .map { prefs ->
             AppSettings(
                 requireSecureChannelForPassword = prefs[Keys.REQUIRE_SECURE_CHANNEL] ?: true,
@@ -98,15 +91,6 @@ class SettingsStore(
                 trustAllCertificates = prefs[Keys.TRUST_ALL_CERTS] ?: false
             )
         }
-
-    /**
-     * Eagerly cached snapshot of [settings] for callers that only need the current
-     * value synchronously (e.g. the secure-channel check in
-     * `DirectoryRepository.changePassword`). Reading [settingsState].value is O(1),
-     * whereas `settings.first()` re-reads and re-maps the DataStore file on every call.
-     */
-    val settingsState: StateFlow<AppSettings> =
-        settings.stateIn(scope, SharingStarted.Eagerly, AppSettings())
 
     suspend fun setRequireSecureChannel(value: Boolean) {
         dataStore.edit { it[Keys.REQUIRE_SECURE_CHANNEL] = value }
@@ -129,5 +113,12 @@ class SettingsStore(
 
     suspend fun setTrustAllCertificates(value: Boolean) {
         dataStore.edit { it[Keys.TRUST_ALL_CERTS] = value }
+    }
+
+    /** Time of the last successful update check, 0 when there was none. Not part of a backup. */
+    suspend fun lastUpdateCheck(): Long = preferences.first()[Keys.LAST_UPDATE_CHECK] ?: 0
+
+    suspend fun setLastUpdateCheck(timeMs: Long) {
+        dataStore.edit { it[Keys.LAST_UPDATE_CHECK] = timeMs }
     }
 }

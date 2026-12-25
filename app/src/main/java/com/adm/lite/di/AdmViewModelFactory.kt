@@ -22,6 +22,7 @@ import com.adm.lite.ui.actions.UserActionsViewModel
 import com.adm.lite.ui.connect.ConnectViewModel
 import com.adm.lite.ui.servers.ServersViewModel
 import com.adm.lite.ui.settings.SettingsViewModel
+import com.adm.lite.ui.update.UpdateViewModel
 import com.adm.lite.ui.users.UsersViewModel
 
 /**
@@ -57,6 +58,8 @@ class AdmViewModelFactory(private val container: AppContainer) : ViewModelProvid
                     container.settingsStore,
                     container.serverRepository
                 )
+            modelClass.isAssignableFrom(UpdateViewModel::class.java) ->
+                UpdateViewModel(container.updateChecker)
             else -> throw IllegalArgumentException("Unknown ViewModel: ${modelClass.name}")
         }
         return vm as T

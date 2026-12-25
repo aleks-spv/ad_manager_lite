@@ -34,6 +34,13 @@ The exported JSON contains server configuration only. **Passwords are never expo
 password change and admin reset are refused on a `PLAIN` connection with
 `AdError.Kind.INSECURE_CHANNEL`.
 
+## Update check
+
+The app requests `api.github.com` for the latest release at most once a day when it is
+opened, and when *Check for updates* is tapped. The request carries no data about the user,
+the device or the servers. Only download links of this repository are accepted; the browser
+downloads the APK, and Android refuses it unless it is signed with the same key.
+
 ## Input handling
 
 - LDAP filters are built exclusively with `Filter.create*` factory methods. User input is

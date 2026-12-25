@@ -16,6 +16,9 @@
 
 package com.adm.lite.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -30,6 +33,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.lifecycle.ViewModelProvider
 import com.adm.lite.data.prefs.SettingsStore
 import com.adm.lite.data.repo.DirectoryRepository
+import com.adm.lite.data.update.UpdateChecker
 import com.adm.lite.ldap.LdapConnector
 import com.adm.lite.ldap.LdapErrorMapper
 import com.adm.lite.ldap.LdapSession
@@ -51,6 +55,9 @@ import com.adm.lite.tmpStore
 import com.adm.lite.ui.actions.UserActionsViewModel
 import com.adm.lite.ui.servers.ServersScreen
 import com.adm.lite.ui.servers.ServersViewModel
+import com.adm.lite.ui.settings.SettingsScreen
+import com.adm.lite.ui.settings.SettingsViewModel
+import com.adm.lite.ui.update.UpdateViewModel
 import com.adm.lite.ui.users.UsersScreen
 import com.adm.lite.ui.users.UsersViewModel
 import com.unboundid.ldap.listener.InMemoryDirectoryServer
@@ -203,4 +210,28 @@ class ScreensTest {
     @Test @Config(qualifiers = "w411dp-h891dp") fun saveVisible_891dp() = saveButtonVisible()
     @Test @Config(qualifiers = "w360dp-h640dp") fun saveVisible_640dp() = saveButtonVisible()
     @Test @Config(qualifiers = "w891dp-h411dp-land") fun saveVisible_landscape() = saveButtonVisible()
+
+    @Test fun manualUpdateCheckOffersNewVersion() {
+        val settings = SettingsStore(tmpStore("settings"))
+        val url = "https://github.com/aleks-spv/ad_manager_lite/releases/download/v9.0/adm-lite-9.0.apk"
+        val updates = UpdateViewModel(UpdateChecker(settings) {
+            """{"tag_name":"v9.0","body":"What is new","assets":[{"browser_download_url":"$url"}]}"""
+        })
+        val settingsVm = SettingsViewModel(settings, memRepo())
+        var opened: String? = null
+        rule.setContent {
+            CompositionLocalProvider(LocalUriHandler provides object : UriHandler {
+                override fun openUri(uri: String) { opened = uri }
+            }) {
+                SettingsScreen({}, noFactory, settingsVm, updates)
+            }
+        }
+        rule.onNodeWithText("Check for updates").performScrollTo().performClick()
+        pump("update dialog") { updates.available.value != null }
+        rule.onNodeWithText("What is new").assertIsDisplayed()
+        rule.onNodeWithText("Download").performClick()
+        rule.waitForIdle()
+        assertEquals(url, opened)
+        rule.onNodeWithText("Download").assertDoesNotExist()
+    }
 }
