@@ -16,22 +16,9 @@
 
 package com.adm.lite.ui.nav
 
-import kotlinx.coroutines.launch
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -43,14 +30,11 @@ import com.adm.lite.ldap.LdapSession
 import com.adm.lite.model.ConnectionState
 import com.adm.lite.ui.connect.ConnectScreen
 import com.adm.lite.ui.servers.ServersScreen
-import com.adm.lite.ui.users.UsersScreen
 import com.adm.lite.ui.settings.SettingsScreen
+import com.adm.lite.ui.users.UsersScreen
 
 sealed class Route(val path: String) {
     data object Servers : Route("servers")
-    data object ServerEditor : Route("server/{id}") {
-        fun path(id: Long) = "server/$id"
-    }
     data object Connect : Route("connect/{id}") {
         fun path(id: Long) = "connect/$id"
     }
@@ -62,99 +46,50 @@ sealed class Route(val path: String) {
 fun AdmNavGraph(
     navController: NavHostController,
     factory: ViewModelProvider.Factory,
-    ldapSession: LdapSession,
-    onNavigate: (String) -> Unit = { navController.navigate(it) }
+    ldapSession: LdapSession
 ) {
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val sessionState by ldapSession.state.collectAsStateWithLifecycle()
-
-    val context = LocalContext.current
-    DisposableEffect(lifecycleOwner, ldapSession) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_DESTROY) {
-                val activity = context.findActivity()
-                if (activity != null && !activity.isChangingConfigurations) {
-                    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
-                        .launch { ldapSession.disconnect() }
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    var previousState by remember { mutableStateOf<ConnectionState>(ConnectionState.Disconnected) }
-    LaunchedEffect(sessionState) {
-        val wasConnected = previousState is ConnectionState.Connected
-        val isNowDisconnected = sessionState is ConnectionState.Disconnected
-        previousState = sessionState
-        if (wasConnected && isNowDisconnected) {
-            val current = navController.currentBackStackEntry?.destination?.route
-            if (current != null && current != "connect/{id}" && ldapSession.currentServerId != 0L) {
-                navController.navigate("connect/${ldapSession.currentServerId}") {
-                    popUpTo(navController.graph.id) { inclusive = false }
-                    launchSingleTop = true
-                }
-            }
-        }
-    }
+    // A quick double tap must neither open a screen twice nor pop the start screen.
+    fun open(path: String) = navController.navigate(path) { launchSingleTop = true }
+    fun close(route: Route) = navController.popBackStack(route.path, inclusive = true)
 
     NavHost(navController = navController, startDestination = Route.Servers.path) {
-        // ── Servers list ──
         composable(Route.Servers.path) {
             ServersScreen(
                 factory = factory,
-                onServerClick = { serverId ->
-                    onNavigate(Route.Connect.path(serverId))
-                },
-                onSettingsClick = {
-                    onNavigate(Route.Settings.path)
-                }
+                onServerClick = { serverId -> open(Route.Connect.path(serverId)) },
+                onSettingsClick = { open(Route.Settings.path) }
             )
         }
 
-        // ── Connect to server ──
         composable(
             Route.Connect.path,
             arguments = listOf(navArgument("id") { type = NavType.LongType })
         ) { backStackEntry ->
-            val serverId = backStackEntry.arguments?.getLong("id") ?: 0L
             ConnectScreen(
-                serverId = serverId,
+                serverId = backStackEntry.arguments?.getLong("id") ?: 0L,
                 factory = factory,
-                onConnected = {
-                    onNavigate(Route.Users.path)
-                },
-                onBack = {
-                    navController.popBackStack()
-                }
+                onConnected = { open(Route.Users.path) },
+                onBack = { close(Route.Connect) }
             )
         }
 
-        // ── Users ──
         composable(Route.Users.path) {
+            // Android restores the screen after killing the app, but the session is gone.
+            val session by ldapSession.state.collectAsStateWithLifecycle()
+            LaunchedEffect(session) {
+                if (session is ConnectionState.Disconnected) close(Route.Users)
+            }
             UsersScreen(
-                onBack = { navController.popBackStack() },
-                onNavigate = onNavigate,
-                factory = factory
+                factory = factory,
+                onBack = { close(Route.Users) }
             )
         }
 
-        // ── Settings ──
         composable(Route.Settings.path) {
             SettingsScreen(
                 factory = factory,
-                onBack = { navController.popBackStack() }
+                onBack = { close(Route.Settings) }
             )
         }
     }
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context? = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
 }

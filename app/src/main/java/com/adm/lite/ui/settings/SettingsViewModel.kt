@@ -24,7 +24,8 @@ import com.adm.lite.data.db.toEntity
 import com.adm.lite.data.prefs.SettingsStore
 import com.adm.lite.data.prefs.AppSettings
 import com.adm.lite.data.repo.ServerRepository
-import com.adm.lite.model.TlsMode
+import com.adm.lite.ldap.parseCertificates
+import com.adm.lite.ldap.toPem
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -50,8 +51,13 @@ class SettingsViewModel(
         viewModelScope.launch { settings.setTrustAllCertificates(value) }
     }
 
-    fun setCustomCaPem(pem: String?) {
-        viewModelScope.launch { settings.setCustomCaPem(pem) }
+    /** Accepts a PEM bundle or a binary DER file; nothing is saved when it cannot be parsed. */
+    suspend fun setCaCertificate(bytes: ByteArray): Result<Unit> = runCatching {
+        settings.setCustomCaPem(parseCertificates(bytes).toPem())
+    }
+
+    fun removeCaCertificate() {
+        viewModelScope.launch { settings.setCustomCaPem(null) }
     }
 
     fun setConnectTimeout(ms: Int) {
@@ -70,46 +76,49 @@ class SettingsViewModel(
         servers = serverRepository.observeServers().first().map { it.toEntity().copy(rememberPassword = false) }
     )
 
+    /** @param skippedUnsafe the backup tried to switch protection off and that part was ignored */
+    data class ImportResult(val servers: Int, val skippedUnsafe: Boolean)
+
     /**
      * Applies [json] produced by [exportData]: settings are overwritten and servers
-     * are upserted by name. Passwords are never restored.
+     * are upserted by name.
      *
-     * @return the number of servers written, or the parse/write failure.
+     * A backup file is plain text that anyone could have edited, so it can only tighten the
+     * security switches, never weaken them. For the same reason a saved password survives only
+     * if the server entry still points to the same place and trusts the same CA: otherwise the
+     * file could redirect the password to a foreign host.
      */
-    suspend fun importData(json: String): Result<Int> = runCatching {
+    suspend fun importData(json: String): Result<ImportResult> = runCatching {
         val backup = BackupData.fromJson(json)
+        val current = settings.settings.first()
+        val new = backup.settings
 
-        settings.setRequireSecureChannel(backup.settings.requireSecureChannelForPassword)
-        settings.setConnectTimeout(backup.settings.connectTimeoutMs)
-        settings.setResponseTimeout(backup.settings.responseTimeoutMs)
-        settings.setCustomCaPem(backup.settings.customCaPem)
-        settings.setTrustAllCertificates(backup.settings.trustAllCertificates)
+        settings.setRequireSecureChannel(current.requireSecureChannelForPassword || new.requireSecureChannelForPassword)
+        settings.setTrustAllCertificates(current.trustAllCertificates && new.trustAllCertificates)
+        settings.setConnectTimeout(new.connectTimeoutMs)
+        settings.setResponseTimeout(new.responseTimeoutMs)
+        settings.setCustomCaPem(new.customCaPem)
 
+        val sameCa = new.customCaPem == current.customCaPem
         val existingByName = serverRepository.observeServers().first().associateBy { it.name }
-        var imported = 0
-        for (entity in backup.servers) {
-            val safe = entity.copy(
-                tlsMode = if (TlsMode.entries.any { it.name == entity.tlsMode }) {
-                    entity.tlsMode
-                } else {
-                    TlsMode.PLAIN.name
-                },
-                rememberPassword = false
+        val servers = backup.servers.map { it.toDomain() }.distinctBy { it.name }
+        for (server in servers) {
+            val existing = existingByName[server.name]
+            val sameTarget = existing != null &&
+                existing.host == server.host && existing.port == server.port &&
+                existing.tlsMode == server.tlsMode && existing.bindDn == server.bindDn
+            serverRepository.save(
+                server.copy(
+                    id = existing?.id ?: 0,
+                    rememberPassword = sameCa && sameTarget && existing.rememberPassword
+                ),
+                null
             )
-            val existing = existingByName[safe.name]
-            val toSave = if (existing != null) {
-                safe.copy(id = existing.id)
-            } else {
-                safe
-            }
-            serverRepository.save(toSave.toDomain(), null)
-            imported++
         }
-        imported
-    }
-
-    /** Removes every stored server together with its saved credentials. */
-    suspend fun clearAllServers() {
-        serverRepository.observeServers().first().forEach { serverRepository.delete(it.id) }
+        ImportResult(
+            servers = servers.size,
+            skippedUnsafe = (new.trustAllCertificates && !current.trustAllCertificates) ||
+                (!new.requireSecureChannelForPassword && current.requireSecureChannelForPassword)
+        )
     }
 }

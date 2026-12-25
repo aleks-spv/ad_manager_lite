@@ -112,6 +112,6 @@ class ValidatorsTest {
     }
 
     @Test fun validateServerName_empty() {
-        assertEquals(R.string.error_invalid_host, Validators.validateServerName(""))
+        assertEquals(R.string.validation_required, Validators.validateServerName(""))
     }
 }

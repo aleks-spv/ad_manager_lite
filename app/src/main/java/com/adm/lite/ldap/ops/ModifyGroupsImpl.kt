@@ -40,9 +40,9 @@ import kotlinx.coroutines.CancellationException
  * `member` ← [userDn].
  *
  * Additions are processed before removals. Each DN is modified with a separate
- * [ModifyRequest] — no transaction is used, so a mid-way failure leaves the directory
- * in a partially modified state. The returned [ModifyGroupsResult] reports:
- * - [ModifyGroupsResult.appliedDns] — DNs that were successfully modified before the failure;
+ * [ModifyRequest] — no transaction is used. A group that is rejected does not stop the
+ * others; only a lost connection does. The returned [ModifyGroupsResult] reports:
+ * - [ModifyGroupsResult.appliedDns] — DNs that were successfully modified;
  * - [ModifyGroupsResult.failures] — pairs of (DN, error) for DNs that could not be modified.
  *
  * A [Result.success] result always contains a complete [ModifyGroupsResult]; callers should
@@ -59,61 +59,46 @@ class ModifyGroupsImpl(
         addGroupDns: List<String>,
         removeGroupDns: List<String>
     ): Result<ModifyGroupsResult> {
+        val changes = addGroupDns.map { it to ModificationType.ADD } +
+            removeGroupDns.map { it to ModificationType.DELETE }
         val appliedDns = mutableListOf<String>()
-        var currentDn: String? = null
+        val failures = mutableListOf<Pair<String, AdError>>()
+
+        for ((index, change) in changes.withIndex()) {
+            val (groupDn, type) = change
+            val error = modifyMember(groupDn, type, userDn)
+            when {
+                error == null -> appliedDns.add(groupDn)
+                error.kind in CONNECTION_ERRORS -> {
+                    // The server is gone: do not wait for a timeout on every remaining group.
+                    changes.drop(index).mapTo(failures) { (dn, _) -> dn to error }
+                    break
+                }
+                else -> failures.add(groupDn to error)
+            }
+        }
+        return Result.success(ModifyGroupsResult(appliedDns, failures))
+    }
+
+    /** @return null on success */
+    private suspend fun modifyMember(groupDn: String, type: ModificationType, userDn: String): AdError? =
         try {
-            // Process additions
-            for (groupDn in addGroupDns) {
-                currentDn = groupDn
-                executor.execute { conn ->
-                    val req = ModifyRequest(
-                        groupDn,
-                        Modification(ModificationType.ADD, "member", userDn)
-                    )
-                    val result = conn.modify(req)
-                    if (result.resultCode != ResultCode.SUCCESS) {
-                        throw LDAPException(result)
-                    }
-                }
-                appliedDns.add(groupDn)
+            executor.execute { conn ->
+                val result = conn.modify(ModifyRequest(groupDn, Modification(type, "member", userDn)))
+                if (result.resultCode != ResultCode.SUCCESS) throw LDAPException(result)
             }
-
-            // Process removals
-            for (groupDn in removeGroupDns) {
-                currentDn = groupDn
-                executor.execute { conn ->
-                    val req = ModifyRequest(
-                        groupDn,
-                        Modification(ModificationType.DELETE, "member", userDn)
-                    )
-                    val result = conn.modify(req)
-                    if (result.resultCode != ResultCode.SUCCESS) {
-                        throw LDAPException(result)
-                    }
-                }
-                appliedDns.add(groupDn)
-            }
-
-            return Result.success(ModifyGroupsResult(appliedDns, emptyList()))
+            null
         } catch (e: CancellationException) {
             throw e
         } catch (e: LDAPException) {
-            val failedDn = currentDn ?: userDn
-            return Result.success(ModifyGroupsResult(
-                appliedDns,
-                listOf(failedDn to errors.map(e))
-            ))
+            errors.map(e)
         } catch (e: AdError) {
-            return Result.success(ModifyGroupsResult(appliedDns, listOf((currentDn ?: userDn) to e)))
+            e
         } catch (e: Exception) {
-            val failedDn = currentDn ?: userDn
-            val error = AdError(
-                kind = AdError.Kind.NETWORK,
-                resultCode = null,
-                hexData = null,
-                rawMessage = e.message
-            )
-            return Result.success(ModifyGroupsResult(appliedDns, listOf(failedDn to error)))
+            AdError(AdError.Kind.NETWORK, null, null, e.message)
         }
+
+    private companion object {
+        val CONNECTION_ERRORS = setOf(AdError.Kind.NETWORK, AdError.Kind.TIMEOUT, AdError.Kind.TLS)
     }
 }

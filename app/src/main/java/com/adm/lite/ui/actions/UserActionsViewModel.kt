@@ -16,218 +16,136 @@
 
 package com.adm.lite.ui.actions
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.adm.lite.R
-import com.adm.lite.data.prefs.AppSettings
-import com.adm.lite.data.prefs.SettingsStore
 import com.adm.lite.data.repo.DirectoryRepository
+import com.adm.lite.ldap.cnFromDn
 import com.adm.lite.ldap.ops.AccountProperties
 import com.adm.lite.ldap.ops.ChangePasswordUseCase
+import com.adm.lite.ldap.ops.ModifyGroupsResult
 import com.adm.lite.model.AdError
 import com.adm.lite.model.AdGroup
-import com.adm.lite.model.Validators
+import com.adm.lite.model.toAdError
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class UserActionsViewModel(
-    private val directory: DirectoryRepository,
-    private val settings: SettingsStore
+    private val directory: DirectoryRepository
 ) : ViewModel() {
 
     sealed interface ActionResult {
         data object Idle : ActionResult
         data object InProgress : ActionResult
-        data class Success(val messageKey: Int, val formatArgs: Array<String> = emptyArray()) : ActionResult
+        data class Success(@StringRes val messageRes: Int) : ActionResult
+
+        /** Some groups were updated and some were rejected. */
+        data class PartialGroups(val applied: Int, val total: Int, val failedNames: String) : ActionResult
         data class Failure(val error: AdError) : ActionResult
     }
+
+    data class GroupSearch(
+        val loading: Boolean = false,
+        val results: List<AdGroup> = emptyList(),
+        val error: AdError? = null
+    )
 
     private val _result = MutableStateFlow<ActionResult>(ActionResult.Idle)
     val result: StateFlow<ActionResult> = _result.asStateFlow()
 
-    // Get current settings for UI checks
-    val currentSettings: StateFlow<AppSettings> = settings.settings.stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5000), AppSettings()
-    )
-
-    fun changePassword(
-        serverId: Long,
-        userDn: String,
-        newPassword: String
-    ) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.changePassword(
-                serverId, userDn,
-                ChangePasswordUseCase.Mode.ADMIN_RESET,
-                null,
-                newPassword
-            )
-            _result.value = res.fold(
-                onSuccess = { ActionResult.Success(R.string.action_change_password_ok) },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
-        }
-    }
-
-    fun modifyGroups(userDn: String, addGroupDns: List<String>, removeGroupDns: List<String>) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.modifyGroups(userDn, addGroupDns, removeGroupDns)
-            _result.value = res.fold(
-                onSuccess = { result ->
-                    val applied = result.appliedDns.size
-                    val failed = result.failures.size
-                    val total = applied + failed
-                    when {
-                        failed == 0 -> ActionResult.Success(R.string.action_groups_ok)
-                        applied > 0 -> ActionResult.Success(
-                            R.string.action_groups_partial_ok,
-                            arrayOf(applied.toString(), total.toString())
-                        )
-                        else -> {
-                            val error = result.failures.firstOrNull()?.second
-                                ?: AdError(AdError.Kind.UNKNOWN, null, null, "Group modification failed")
-                            ActionResult.Failure(error)
-                        }
-                    }
-                },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
-        }
-    }
-
-    fun editName(userDn: String, firstName: String?, lastName: String?) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.editName(userDn, firstName, lastName)
-            _result.value = res.fold(
-                onSuccess = { ActionResult.Success(R.string.action_rename_ok) },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
-        }
-    }
-
-    fun resetResult() { _result.value = ActionResult.Idle }
-
-    /* ---- Account properties ---- */
-
     private val _accountProperties = MutableStateFlow<AccountProperties?>(null)
     val accountProperties: StateFlow<AccountProperties?> = _accountProperties.asStateFlow()
 
-    fun loadAccountProperties(userDn: String) {
+    private val _groupSearch = MutableStateFlow(GroupSearch())
+    val groupSearch: StateFlow<GroupSearch> = _groupSearch.asStateFlow()
+
+    private var groupSearchJob: Job? = null
+
+    /** Runs one directory operation at a time and publishes its outcome to [result]. */
+    private fun <T> perform(operation: suspend () -> Result<T>, onSuccess: (T) -> ActionResult) {
+        if (_result.value is ActionResult.InProgress) return
         _result.value = ActionResult.InProgress
         viewModelScope.launch {
-            val res = directory.getAccountProperties(userDn)
-            res.fold(
-                onSuccess = { props ->
-                    _accountProperties.value = props
-                    _result.value = ActionResult.Idle
-                },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    _result.value = ActionResult.Failure(error)
-                }
+            _result.value = operation().fold(onSuccess) { ActionResult.Failure(it.toAdError()) }
+        }
+    }
+
+    fun changePassword(serverId: Long, userDn: String, newPassword: String) = perform({
+        directory.changePassword(
+            serverId, userDn, ChangePasswordUseCase.Mode.ADMIN_RESET, null, newPassword
+        )
+    }) { ActionResult.Success(R.string.action_change_password_ok) }
+
+    fun modifyGroups(userDn: String, addGroupDns: List<String>, removeGroupDns: List<String>) =
+        perform({ directory.modifyGroups(userDn, addGroupDns, removeGroupDns) }, ::groupsOutcome)
+
+    private fun groupsOutcome(result: ModifyGroupsResult): ActionResult {
+        val firstError = result.failures.firstOrNull()?.second
+        return when {
+            firstError == null -> ActionResult.Success(R.string.action_groups_ok)
+            result.appliedDns.isEmpty() -> ActionResult.Failure(firstError)
+            else -> ActionResult.PartialGroups(
+                applied = result.appliedDns.size,
+                total = result.appliedDns.size + result.failures.size,
+                failedNames = result.failures.joinToString { cnFromDn(it.first) }
             )
         }
     }
 
-    fun saveAccountProperties(userDn: String, properties: AccountProperties) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.setAccountProperties(userDn, properties)
-            _result.value = res.fold(
-                onSuccess = {
-                    _accountProperties.value = properties
-                    ActionResult.Success(R.string.action_apply_ok)
-                },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
+    fun editName(userDn: String, firstName: String?, lastName: String?) =
+        perform({ directory.editName(userDn, firstName, lastName) }) {
+            ActionResult.Success(R.string.action_rename_ok)
         }
+
+    fun toggleEnabled(userDn: String, enable: Boolean) =
+        perform({ directory.toggleAccountEnabled(userDn, enable) }) {
+            ActionResult.Success(R.string.action_toggle_ok)
+        }
+
+    fun unlockAccount(userDn: String) = perform({ directory.unlockAccount(userDn) }) {
+        ActionResult.Success(R.string.action_unlock_ok)
     }
+
+    fun loadAccountProperties(userDn: String) = perform({ directory.getAccountProperties(userDn) }) {
+        _accountProperties.value = it
+        ActionResult.Idle
+    }
+
+    fun saveAccountProperties(userDn: String, properties: AccountProperties) =
+        perform({ directory.setAccountProperties(userDn, properties) }) {
+            ActionResult.Success(R.string.action_apply_ok)
+        }
 
     fun resetAccountProperties() { _accountProperties.value = null }
 
-    fun unlockAccount(userDn: String) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.unlockAccount(userDn)
-            _result.value = res.fold(
-                onSuccess = { ActionResult.Success(R.string.action_unlock_ok) },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
-        }
+    /** Forgets a finished result; a running operation stays, so a second one cannot start next to it. */
+    fun resetResult() {
+        _result.update { if (it is ActionResult.InProgress) it else ActionResult.Idle }
     }
 
-    /* ---- Search groups ---- */
-
-    private val _groupSearchResults = MutableStateFlow<List<AdGroup>>(emptyList())
-    val groupSearchResults: StateFlow<List<AdGroup>> = _groupSearchResults.asStateFlow()
-
-    private val _groupSearchLoading = MutableStateFlow(false)
-    val groupSearchLoading: StateFlow<Boolean> = _groupSearchLoading.asStateFlow()
-
-    private val _groupSearchError = MutableStateFlow<AdError?>(null)
-    val groupSearchError: StateFlow<AdError?> = _groupSearchError.asStateFlow()
-
-    fun searchGroups(query: String, baseDn: String) {
+    fun searchGroups(query: String) {
+        groupSearchJob?.cancel()
         if (query.isBlank()) {
-            _groupSearchResults.value = emptyList()
+            _groupSearch.value = GroupSearch()
             return
         }
-        _groupSearchLoading.value = true
-        _groupSearchError.value = null
-        viewModelScope.launch {
-            val res = directory.searchGroups(query, baseDn)
-            _groupSearchLoading.value = false
-            res.fold(
-                onSuccess = { _groupSearchResults.value = it.first },
-                onFailure = { e ->
-                    val error = e as? AdError
-                        ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    _groupSearchError.value = error
-                }
+        _groupSearch.update { it.copy(loading = true, error = null) }
+        groupSearchJob = viewModelScope.launch {
+            delay(SEARCH_DEBOUNCE_MS)
+            _groupSearch.value = directory.searchGroups(query.trim()).fold(
+                onSuccess = { (groups, _) -> GroupSearch(results = groups.sortedBy { it.name.lowercase() }) },
+                onFailure = { GroupSearch(error = it.toAdError()) }
             )
         }
     }
 
-    fun clearGroupSearch() {
-        _groupSearchResults.value = emptyList()
-        _groupSearchError.value = null
-    }
-
-    /* ---- Toggle enabled ---- */
-
-    fun toggleEnabled(userDn: String, enable: Boolean) {
-        _result.value = ActionResult.InProgress
-        viewModelScope.launch {
-            val res = directory.toggleAccountEnabled(userDn, enable)
-            _result.value = res.fold(
-                onSuccess = { ActionResult.Success(R.string.action_toggle_ok) },
-                onFailure = { e ->
-                    val error = e as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                    ActionResult.Failure(error)
-                }
-            )
-        }
+    private companion object {
+        const val SEARCH_DEBOUNCE_MS = 300L
     }
 }

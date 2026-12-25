@@ -18,6 +18,9 @@ package com.adm.lite.data
 
 import com.adm.lite.data.db.ServerEntity
 import com.adm.lite.data.prefs.AppSettings
+import com.adm.lite.data.prefs.TIMEOUT_RANGE_MS
+import com.adm.lite.model.TlsMode
+import com.adm.lite.model.Validators
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -71,8 +74,8 @@ data class BackupData(
             val s = obj.getJSONObject("settings")
             val settings = AppSettings(
                 requireSecureChannelForPassword = s.optBoolean("requireSecureChannelForPassword", true),
-                connectTimeoutMs = s.optInt("connectTimeoutMs", 10_000),
-                responseTimeoutMs = s.optInt("responseTimeoutMs", 30_000),
+                connectTimeoutMs = s.optInt("connectTimeoutMs", 10_000).coerceIn(TIMEOUT_RANGE_MS),
+                responseTimeoutMs = s.optInt("responseTimeoutMs", 30_000).coerceIn(TIMEOUT_RANGE_MS),
                 customCaPem = if (s.isNull("customCaPem")) {
                     null
                 } else {
@@ -85,14 +88,25 @@ data class BackupData(
             val arr = obj.getJSONArray("servers")
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
+                // An unknown mode must not silently downgrade the connection to plain text.
+                val mode = o.optString("tlsMode")
+                val tlsMode = TlsMode.entries.find { it.name.equals(mode, ignoreCase = true) } ?: TlsMode.LDAPS
+                val name = o.getString("name").trim()
+                val host = o.getString("host").trim()
+                val port = o.optInt("port", tlsMode.defaultPort)
+                require(
+                    Validators.validateServerName(name) == null &&
+                        Validators.validateHost(host) == null &&
+                        Validators.validatePort(port.toString()) == null
+                ) { "Invalid server #${i + 1}: $name" }
                 servers.add(
                     ServerEntity(
                         id = 0, // Always 0 — resolved against existing rows on import.
-                        name = o.getString("name"),
-                        host = o.getString("host"),
-                        port = o.optInt("port", 389),
+                        name = name,
+                        host = host,
+                        port = port,
                         baseDn = o.optString("baseDn", ""),
-                        tlsMode = o.optString("tlsMode", "PLAIN"),
+                        tlsMode = tlsMode.name,
                         bindDn = o.optString("bindDn", ""),
                         rememberPassword = false // Never import passwords.
                     )

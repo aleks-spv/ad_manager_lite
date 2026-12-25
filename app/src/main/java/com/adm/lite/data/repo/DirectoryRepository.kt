@@ -29,6 +29,7 @@ import com.adm.lite.ldap.ops.SearchUsersUseCase
 import com.adm.lite.ldap.ops.ToggleAccountEnabledUseCase
 import com.adm.lite.ldap.ops.UnlockAccountUseCase
 import com.adm.lite.model.AdError
+import com.adm.lite.model.AdGroup
 import com.adm.lite.model.AdUser
 import com.adm.lite.model.TlsMode
 
@@ -162,9 +163,8 @@ class DirectoryRepository(
      */
     suspend fun searchGroups(
         query: String,
-        baseDn: String,
         pageSize: Int = 100,
         cookie: String? = null
-    ): Result<Pair<List<com.adm.lite.model.AdGroup>, String?>> =
-        searchGroups.search(query, baseDn, pageSize, cookie)
+    ): Result<Pair<List<AdGroup>, String?>> =
+        searchGroups.search(query, session.baseDn, pageSize, cookie)
 }

@@ -16,43 +16,34 @@
 
 package com.adm.lite.ui.servers
 
-import androidx.compose.foundation.clickable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.plus
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
+import androidx.compose.material3.SegmentedListItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +51,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -71,10 +61,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.adm.lite.R
 import com.adm.lite.model.AdServer
 import com.adm.lite.model.TlsMode
-import com.adm.lite.ui.theme.VisibilityIcon
-import com.adm.lite.ui.theme.VisibilityOffIcon
+import com.adm.lite.ui.common.EmptyState
+import com.adm.lite.ui.common.IconBadge
+import com.adm.lite.ui.common.MaxContentWidth
+import com.adm.lite.ui.common.StatusLabel
+import com.adm.lite.ui.common.screenBarColors
+import com.adm.lite.ui.common.screenColor
+import com.adm.lite.ui.common.segmentColors
+import com.adm.lite.ui.theme.DnsIcon
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ServersScreen(
     onServerClick: (Long) -> Unit,
@@ -83,54 +78,100 @@ fun ServersScreen(
     viewModel: ServersViewModel = viewModel(factory = factory)
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val editing = uiState.editing
+    if (editing != null) {
+        BackHandler(onBack = viewModel::cancelEdit)
+        ServerEditor(server = editing, state = uiState, viewModel = viewModel)
+    } else {
+        ServerList(
+            servers = uiState.servers,
+            onServerClick = onServerClick,
+            onSettingsClick = onSettingsClick,
+            onCreate = viewModel::startCreate,
+            onEdit = viewModel::startEdit,
+            onDelete = viewModel::delete
+        )
+    }
+}
+
+@Composable
+private fun ServerList(
+    servers: List<AdServer>?,
+    onServerClick: (Long) -> Unit,
+    onSettingsClick: () -> Unit,
+    onCreate: () -> Unit,
+    onEdit: (AdServer) -> Unit,
+    onDelete: (AdServer) -> Unit
+) {
     var serverToDelete by remember { mutableStateOf<AdServer?>(null) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = screenColor,
         topBar = {
-            TopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.nav_servers)) },
                 actions = {
                     IconButton(onClick = onSettingsClick) {
                         Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.settings_title))
                     }
-                }
+                },
+                colors = screenBarColors(),
+                scrollBehavior = scrollBehavior
             )
         },
         floatingActionButton = {
-            if (uiState.editing == null) {
-                FloatingActionButton(onClick = viewModel::startCreate) {
-                    Icon(Icons.Default.Add, contentDescription = stringResource(R.string.server_add))
-                }
-            }
+            ExtendedFloatingActionButton(
+                text = { Text(stringResource(R.string.server_add)) },
+                // Screen readers get the label from the icon, this button hides its text from them.
+                icon = { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.server_add)) },
+                onClick = onCreate
+            )
         }
     ) { padding ->
-        if (uiState.editing != null) {
-            ServerEditor(
-                server = uiState.editing!!,
-                fieldErrors = uiState.fieldErrors,
-                saving = uiState.saving,
-                saveError = uiState.saveError,
-                onFieldUpdate = viewModel::updateField,
-                onTlsModeUpdate = { mode ->
-                    viewModel.updateField("tlsMode", mode.name)
-                },
-                onSave = viewModel::save,
-                onCancel = viewModel::cancelEdit,
-                modifier = Modifier.padding(padding)
-            )
-        } else {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            if (servers != null && servers.isEmpty()) {
+                EmptyState(
+                    icon = DnsIcon,
+                    title = stringResource(R.string.server_empty_title),
+                    text = stringResource(R.string.server_empty_text),
+                    modifier = Modifier.padding(padding)
+                )
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(padding)
+                    .widthIn(max = MaxContentWidth),
+                // The bottom gap keeps the last row clear of the button.
+                contentPadding = padding + PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
             ) {
-                items(uiState.servers, key = { it.id }) { server ->
-                    ServerListItem(
-                        server = server,
+                itemsIndexed(servers.orEmpty(), key = { _, server -> server.id }) { index, server ->
+                    SegmentedListItem(
+                        colors = segmentColors(),
                         onClick = { onServerClick(server.id) },
-                        onEdit = { viewModel.startEdit(server) },
-                        onDelete = { serverToDelete = server }
-                    )
+                        shapes = ListItemDefaults.segmentedShapes(index, servers.orEmpty().size),
+                        leadingContent = { IconBadge(DnsIcon) },
+                        supportingContent = {
+                            Text("${server.host}:${server.port}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        overlineContent = { TlsLabel(server.tlsMode) },
+                        trailingContent = {
+                            Row {
+                                IconButton(onClick = { onEdit(server) }) {
+                                    Icon(Icons.Default.Edit, stringResource(R.string.server_edit))
+                                }
+                                IconButton(onClick = { serverToDelete = server }) {
+                                    Icon(Icons.Default.Delete, stringResource(R.string.server_delete))
+                                }
+                            }
+                        },
+                        modifier = Modifier.animateItem()
+                    ) {
+                        Text(server.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }
@@ -139,14 +180,15 @@ fun ServersScreen(
     serverToDelete?.let { server ->
         AlertDialog(
             onDismissRequest = { serverToDelete = null },
+            icon = { Icon(Icons.Default.Delete, contentDescription = null) },
             title = { Text(stringResource(R.string.server_delete)) },
-            text = { Text(stringResource(R.string.server_delete_confirm)) },
+            text = { Text(stringResource(R.string.server_delete_confirm, server.name)) },
             confirmButton = {
                 TextButton(onClick = {
-                    viewModel.delete(server)
+                    onDelete(server)
                     serverToDelete = null
                 }) {
-                    Text(stringResource(R.string.server_delete))
+                    Text(stringResource(R.string.server_delete), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
@@ -158,240 +200,16 @@ fun ServersScreen(
     }
 }
 
+/** Unencrypted servers stand out in the error colour. */
 @Composable
-private fun ServerListItem(
-    server: AdServer,
-    onClick: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-            .clickable { onClick() },
-        colors = CardDefaults.cardColors()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(server.name, style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "${server.host}:${server.port}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.Gray
-                )
-                Text(
-                    server.tlsMode.name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
-                )
-            }
-            Row {
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.server_edit))
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.server_delete))
-                }
-            }
-        }
+fun TlsLabel(mode: TlsMode) {
+    if (mode == TlsMode.PLAIN) {
+        StatusLabel(
+            text = mode.label,
+            containerColor = MaterialTheme.colorScheme.errorContainer,
+            contentColor = MaterialTheme.colorScheme.onErrorContainer
+        )
+    } else {
+        StatusLabel(mode.label)
     }
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ServerEditor(
-    server: AdServer,
-    fieldErrors: Map<String, Int?>,
-    saving: Boolean,
-    saveError: String?,
-    onFieldUpdate: (String, String) -> Unit,
-    onTlsModeUpdate: (TlsMode) -> Unit,
-    onSave: (String?) -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var password by remember { mutableStateOf("") }
-    var passwordVisible by remember { mutableStateOf(false) }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
-        Text(
-            text = if (server.id == 0L) stringResource(R.string.server_add) else stringResource(R.string.server_edit),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        OutlinedTextField(
-            value = server.name,
-            onValueChange = { onFieldUpdate("name", it) },
-            label = { Text(stringResource(R.string.server_name)) },
-            singleLine = true,
-            isError = fieldErrors["name"] != null,
-            supportingText = fieldErrors["name"]?.let { { Text(stringResource(R.string.validation_required)) } },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = server.host,
-            onValueChange = { onFieldUpdate("host", it) },
-            label = { Text(stringResource(R.string.server_host)) },
-            singleLine = true,
-            isError = fieldErrors["host"] != null,
-            supportingText = fieldErrors["host"]?.let { { Text(stringResource(R.string.validation_invalid_host)) } },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        var portExpanded by remember { mutableStateOf(false) }
-        val standardPorts = listOf(389, 636, 3268, 3269)
-        val portLabels = listOf("LDAP (389)", "LDAPS (636)", "GC (3268)", "GC SSL (3269)")
-
-        ExposedDropdownMenuBox(
-            expanded = portExpanded,
-            onExpandedChange = { portExpanded = it }
-        ) {
-            OutlinedTextField(
-                value = server.port.toString(),
-                onValueChange = { onFieldUpdate("port", it) },
-                label = { Text(stringResource(R.string.server_port)) },
-                singleLine = true,
-                isError = fieldErrors["port"] != null,
-                supportingText = fieldErrors["port"]?.let { { Text(stringResource(R.string.validation_invalid_port)) } },
-                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = portExpanded) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .menuAnchor(),
-                shape = RoundedCornerShape(12.dp)
-            )
-            ExposedDropdownMenu(
-                expanded = portExpanded,
-                onDismissRequest = { portExpanded = false }
-            ) {
-                standardPorts.forEachIndexed { index, port ->
-                    DropdownMenuItem(
-                        text = { Text(portLabels[index]) },
-                        onClick = {
-                            onFieldUpdate("port", port.toString())
-                            portExpanded = false
-                        }
-                    )
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = server.baseDn,
-            onValueChange = { onFieldUpdate("baseDn", it) },
-            label = { Text(stringResource(R.string.server_base_dn)) },
-            singleLine = true,
-            isError = fieldErrors["baseDn"] != null,
-            supportingText = fieldErrors["baseDn"]?.let { { Text(stringResource(R.string.validation_invalid_dn)) } },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        OutlinedTextField(
-            value = server.bindDn,
-            onValueChange = { onFieldUpdate("bindDn", it) },
-            label = { Text(stringResource(R.string.server_bind_dn)) },
-            singleLine = true,
-            isError = fieldErrors["bindDn"] != null,
-            supportingText = fieldErrors["bindDn"]?.let { { Text(stringResource(R.string.validation_invalid_dn)) } },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
-        )
-
-        if (server.bindDn.isNotBlank()) {
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedTextField(
-                value = password,
-                onValueChange = { password = it },
-                label = { Text(stringResource(R.string.server_password_placeholder)) },
-                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                singleLine = true,
-                trailingIcon = {
-                    val description = if (passwordVisible) "Hide" else "Show"
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            imageVector = if (passwordVisible) VisibilityOffIcon else VisibilityIcon,
-                            contentDescription = description
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Text(stringResource(R.string.server_tls_mode), style = MaterialTheme.typography.titleSmall)
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            TlsMode.entries.forEachIndexed { index, mode ->
-                SegmentedButton(
-                    shape = SegmentedButtonDefaults.itemShape(index, TlsMode.entries.size),
-                    onClick = { onTlsModeUpdate(mode) },
-                    selected = server.tlsMode == mode
-                ) {
-                    Text(mode.name)
-                }
-            }
-        }
-
-        if (server.tlsMode == TlsMode.PLAIN) {
-            Text(
-                text = stringResource(R.string.plain_text_warning),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 8.dp)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
-
-        if (saveError != null) {
-            Text(
-                text = saveError,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            TextButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text(stringResource(R.string.action_cancel))
-            }
-            TextButton(
-                onClick = { onSave(password) },
-                enabled = !saving,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text(stringResource(R.string.server_save))
-            }
-        }
-    }
-}
-

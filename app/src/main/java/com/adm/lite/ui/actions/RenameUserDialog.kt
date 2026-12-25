@@ -16,13 +16,9 @@
 
 package com.adm.lite.ui.actions
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,61 +28,56 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.adm.lite.R
+import com.adm.lite.ui.actions.UserActionsViewModel.ActionResult
 
 @Composable
-fun RenameUserDialog(
+internal fun RenameUserDialog(
     currentFirstName: String,
     currentLastName: String,
-    onDismiss: () -> Unit,
-    onConfirm: (firstName: String?, lastName: String?) -> Unit
+    result: ActionResult,
+    onConfirm: (firstName: String?, lastName: String?) -> Unit,
+    onDismiss: () -> Unit
 ) {
     var firstName by rememberSaveable { mutableStateOf(currentFirstName) }
     var lastName by rememberSaveable { mutableStateOf(currentLastName) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(stringResource(R.string.action_rename_user))
-        },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = firstName,
-                    onValueChange = { firstName = it },
-                    label = { Text(stringResource(R.string.action_first_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = lastName,
-                    onValueChange = { lastName = it },
-                    label = { Text(stringResource(R.string.action_last_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                )
-            }
-        },
-        confirmButton = {
-            OutlinedButton(
-                onClick = {
-                    onConfirm(
-                        firstName.trim().ifEmpty { null },
-                        lastName.trim().ifEmpty { null }
-                    )
-                },
-                enabled = firstName.isNotBlank() || lastName.isNotBlank()
-            ) {
-                Text(stringResource(R.string.action_apply))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
-            }
-        }
+
+    // A blank name means "leave as is" for the directory call, so clearing a filled one is an error.
+    val firstCleared = firstName.isBlank() && currentFirstName.isNotBlank()
+    val lastCleared = lastName.isBlank() && currentLastName.isNotBlank()
+    val changed = firstName.trim() != currentFirstName || lastName.trim() != currentLastName
+
+    ActionDialog(
+        title = stringResource(R.string.action_rename_user),
+        result = result,
+        confirmEnabled = changed && !firstCleared && !lastCleared,
+        onConfirm = { onConfirm(firstName.trim().ifEmpty { null }, lastName.trim().ifEmpty { null }) },
+        onDismiss = onDismiss
+    ) {
+        NameField(lastName, { lastName = it }, R.string.action_last_name, lastCleared, ImeAction.Next)
+        NameField(firstName, { firstName = it }, R.string.action_first_name, firstCleared, ImeAction.Done)
+    }
+}
+
+@Composable
+private fun NameField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: Int,
+    cleared: Boolean,
+    imeAction: ImeAction
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(stringResource(label)) },
+        supportingText = if (cleared) { { Text(stringResource(R.string.validation_required)) } } else null,
+        isError = cleared,
+        singleLine = true,
+        shape = MaterialTheme.shapes.large,
+        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = imeAction),
+        modifier = Modifier.fillMaxWidth()
     )
 }

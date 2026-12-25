@@ -16,631 +16,369 @@
 
 package com.adm.lite.ui.users
 
-import androidx.compose.foundation.clickable
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.ListItemShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.adm.lite.ui.theme.ContentCopyIcon
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.adm.lite.R
-import com.adm.lite.model.AdError
 import com.adm.lite.model.AdUser
-import com.adm.lite.ui.actions.AccountPropertiesDialog
-import com.adm.lite.ui.actions.ChangePasswordDialog
-import com.adm.lite.ui.actions.ModifyGroupsDialog
-import com.adm.lite.ui.actions.RenameUserDialog
 import com.adm.lite.ui.actions.UserActionsViewModel
 import com.adm.lite.ui.actions.UserActionsViewModel.ActionResult
-import com.adm.lite.ldap.ops.AccountProperties
+import com.adm.lite.ui.common.BackButton
+import com.adm.lite.ui.common.EmptyState
+import com.adm.lite.ui.common.ErrorCard
+import com.adm.lite.ui.common.MaxContentWidth
+import com.adm.lite.ui.common.StatusLabel
+import com.adm.lite.ui.common.screenBarColors
+import com.adm.lite.ui.common.screenColor
+import com.adm.lite.ui.common.segmentColors
+import com.adm.lite.ui.common.titleRes
 
-sealed interface UserAction {
-    object ChangePassword : UserAction
-    object ModifyGroups : UserAction
-    object RenameUser : UserAction
-    object Properties : UserAction
-    object ToggleEnabled : UserAction
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UsersScreen(
     onBack: () -> Unit,
-    onNavigate: (String) -> Unit,
     factory: ViewModelProvider.Factory,
     viewModel: UsersViewModel = viewModel(factory = factory),
     actionsViewModel: UserActionsViewModel = viewModel(factory = factory)
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val actionsSettings by actionsViewModel.currentSettings.collectAsStateWithLifecycle()
-    val actionResult by actionsViewModel.result.collectAsStateWithLifecycle()
+    val result by actionsViewModel.result.collectAsStateWithLifecycle()
+    var action by rememberSaveable { mutableStateOf<UserAction?>(null) }
     val context = LocalContext.current
-    var selectedAction by remember { mutableStateOf<UserAction?>(null) }
 
-    // Refresh user list after any successful action (toggle, rename, password change, etc.)
-    LaunchedEffect(actionResult) {
-        when (val r = actionResult) {
+    LaunchedEffect(result) {
+        when (val r = result) {
             is ActionResult.Success -> {
-                val message = if (r.formatArgs.isEmpty()) {
-                    context.getString(r.messageKey)
-                } else {
-                    context.getString(r.messageKey, *r.formatArgs)
-                }
-                android.widget.Toast.makeText(
-                    context,
-                    message,
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                Toast.makeText(context, r.messageRes, Toast.LENGTH_SHORT).show()
+                action = null
+                actionsViewModel.resetResult()
                 viewModel.refreshUsers()
+            }
+            is ActionResult.PartialGroups -> {
+                action = null
+                viewModel.refreshUsers()
+            }
+            is ActionResult.Failure -> if (viewModel.uiState.value.selected == null) {
+                // The card was closed while the operation was still running.
+                Toast.makeText(context, r.error.kind.titleRes, Toast.LENGTH_LONG).show()
                 actionsViewModel.resetResult()
             }
-            is ActionResult.Failure -> {
-                android.widget.Toast.makeText(
-                    context,
-                    r.error.message ?: "Error",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-                actionsViewModel.resetResult()
-            }
-            else -> {}
+            else -> Unit
         }
     }
 
     Scaffold(
+        containerColor = screenColor,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.nav_users)) },
-                navigationIcon = {
-                    IconButton(onClick = { onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                }
-            )
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.nav_users)) },
+                    subtitle = { Text(viewModel.serverName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { BackButton(onBack) },
+                    colors = screenBarColors()
+                )
+                SearchField(uiState.query, viewModel::onQueryChange, stringResource(R.string.users_search_hint))
+            }
         }
-    ) { paddingValues ->
-        Column(
+    ) { padding ->
+        UserList(
+            uiState = uiState,
+            onRefresh = viewModel::refreshUsers,
+            onLoadMore = viewModel::loadMore,
+            onUserClick = {
+                actionsViewModel.resetResult()
+                viewModel.selectUser(it)
+            },
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            // Search field — acts as local filter, keyboard stays visible
-            OutlinedTextField(
-                value = uiState.query,
-                onValueChange = viewModel::onQueryChange,
-                label = { Text(stringResource(R.string.users_search_hint)) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 8.dp, bottom = 8.dp),
-                shape = RoundedCornerShape(50),
-                singleLine = true,
-                enabled = uiState.connected && !uiState.loading
-            )
-
-            val isConnected = uiState.connected
-
-            // Content area
-            Column(modifier = Modifier.padding(16.dp)) {
-                // Not connected message
-                if (!uiState.connected) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = Color.Gray.copy(alpha = 0.1f))
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = stringResource(R.string.connect_status_disconnected),
-                                color = Color.DarkGray,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-
-                // Error card
-                uiState.error?.let { error ->
-                    Spacer(modifier = Modifier.height(8.dp))
-                    ErrorCard(error = error)
-                }
-
-                // Loading indicator
-                if (uiState.loading) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-
-                // Results list or empty state
-                if (!uiState.loading) {
-                    if (isConnected && uiState.users.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.users_no_results),
-                            color = Color.Gray,
-                            modifier = Modifier.padding(top = 16.dp)
-                        )
-                    } else if (isConnected) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            items(uiState.users, key = { it.dn }) { user ->
-                                UserItem(user = user, onClick = viewModel::selectUser)
-                            }
-                        }
-
-                        // Truncated warning + explicit paging
-                        if (uiState.truncated) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Card(
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = CardDefaults.cardColors(containerColor = Color.Yellow.copy(alpha = 0.15f)),
-                                shape = RoundedCornerShape(8.dp)
-                            ) {
-                                Column(modifier = Modifier.padding(12.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.users_truncated),
-                                        color = Color.DarkGray,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    if (uiState.hasMore) {
-                                        Spacer(modifier = Modifier.height(8.dp))
-                                        Button(
-                                            onClick = viewModel::loadMore,
-                                            enabled = !uiState.loading,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Text(text = stringResource(R.string.users_load_more))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Selected user bottom sheet
-            val selectedUser = uiState.selected
-            if (selectedUser != null) {
-                UserDetailSheet(
-                    user = selectedUser,
-                    onAction = { selectedAction = it },
-                    onDismissRequest = viewModel::clearSelection
-                )
-            }
-        }
-    }
-
-    val selectedUser = uiState.selected
-
-    when (selectedAction) {
-        is UserAction.ChangePassword -> {
-            if (selectedUser != null) {
-                ChangePasswordDialog(
-                    userDn = selectedUser.dn,
-                    serverId = viewModel.currentServerId,
-                    requireSecureChannel = actionsSettings.requireSecureChannelForPassword,
-                    onDismiss = { selectedAction = null },
-                    onConfirm = { srvId, usrDn, pwd ->
-                        actionsViewModel.changePassword(srvId, usrDn, pwd)
-                        selectedAction = null
-                    }
-                )
-            }
-        }
-        is UserAction.ModifyGroups -> {
-            if (selectedUser != null) {
-                val groupSearchResults by actionsViewModel.groupSearchResults.collectAsStateWithLifecycle()
-                val groupSearchLoading by actionsViewModel.groupSearchLoading.collectAsStateWithLifecycle()
-                val groupSearchError by actionsViewModel.groupSearchError.collectAsStateWithLifecycle()
-                LaunchedEffect(selectedAction) {
-                    actionsViewModel.clearGroupSearch()
-                }
-                ModifyGroupsDialog(
-                    userDn = selectedUser.dn,
-                    currentGroups = selectedUser.groups,
-                    baseDn = uiState.serverBaseDn,
-                    searchResults = groupSearchResults,
-                    searchLoading = groupSearchLoading,
-                    searchError = groupSearchError,
-                    onSearchGroups = { query -> actionsViewModel.searchGroups(query, uiState.serverBaseDn) },
-                    onClearSearch = { actionsViewModel.clearGroupSearch() },
-                    onDismiss = {
-                        actionsViewModel.clearGroupSearch()
-                        selectedAction = null
-                    },
-                    onConfirm = { userDn, add, remove ->
-                        actionsViewModel.modifyGroups(userDn, add, remove)
-                        actionsViewModel.clearGroupSearch()
-                        selectedAction = null
-                    }
-                )
-            }
-        }
-        is UserAction.RenameUser -> {
-            if (selectedUser != null) {
-                RenameUserDialog(
-                    currentFirstName = selectedUser.givenName ?: "",
-                    currentLastName = selectedUser.sn ?: "",
-                    onDismiss = { selectedAction = null },
-                    onConfirm = { firstName, lastName ->
-                        actionsViewModel.editName(selectedUser.dn, firstName, lastName)
-                        selectedAction = null
-                    }
-                )
-            }
-        }
-        is UserAction.Properties -> {
-            if (selectedUser != null) {
-                LaunchedEffect(selectedUser.dn) {
-                    actionsViewModel.loadAccountProperties(selectedUser.dn)
-                }
-                val props by actionsViewModel.accountProperties.collectAsStateWithLifecycle()
-                if (props != null) {
-                    AccountPropertiesDialog(
-                        properties = props!!,
-                        onDismiss = {
-                            actionsViewModel.resetAccountProperties()
-                            selectedAction = null
-                        },
-                        onConfirm = { propsToSave ->
-                            actionsViewModel.saveAccountProperties(selectedUser.dn, propsToSave)
-                            actionsViewModel.resetAccountProperties()
-                            selectedAction = null
-                        },
-                        onUnlock = {
-                            actionsViewModel.unlockAccount(selectedUser.dn)
-                            actionsViewModel.resetAccountProperties()
-                            selectedAction = null
-                        }
-                    )
-                }
-            }
-        }
-        is UserAction.ToggleEnabled -> {
-            if (selectedUser != null) {
-                val enableLabel = if (selectedUser.enabled) {
-                    stringResource(R.string.action_confirm_disable)
-                } else {
-                    stringResource(R.string.action_confirm_enable)
-                }
-                AlertDialog(
-                    onDismissRequest = { selectedAction = null },
-                    title = { Text(stringResource(R.string.action_toggle_enabled)) },
-                    text = { Text(enableLabel) },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            actionsViewModel.toggleEnabled(selectedUser.dn, !selectedUser.enabled)
-                            selectedAction = null
-                        }) {
-                            Text(stringResource(R.string.action_apply))
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { selectedAction = null }) {
-                            Text(stringResource(R.string.action_cancel))
-                        }
-                    }
-                )
-            }
-        }
-        null -> { /* no-op */ }
-    }
-}
-
-@Composable
-private fun UserItem(user: AdUser, onClick: (AdUser) -> Unit) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick(user) },
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
         )
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = user.displayName ?: user.sAMAccountName ?: "",
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                if (user.sAMAccountName != null && (user.displayName == null || user.displayName != user.sAMAccountName)) {
-                    Text(
-                        text = user.sAMAccountName,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                        fontWeight = FontWeight.Normal
-                    )
-                }
+    }
+
+    uiState.selected?.let { user ->
+        UserSheet(
+            user = user,
+            // Until the list is re-read, the DN on the card may be outdated.
+            enabled = result !is ActionResult.InProgress && !uiState.loading,
+            // An open dialog shows its own progress and errors.
+            result = if (action == null) result else ActionResult.Idle,
+            onAction = {
+                actionsViewModel.resetResult()
+                action = it
+            },
+            onUnlock = { actionsViewModel.unlockAccount(user.dn) },
+            onDismiss = {
+                action = null
+                viewModel.clearSelection()
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!user.enabled) {
-                    Text(
-                        text = stringResource(R.string.users_disabled),
-                        color = Color.Red,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                if (user.lockedOut) {
-                    Text(
-                        text = stringResource(R.string.users_locked),
-                        color = Color.Red,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
+        )
+        UserActionDialog(
+            action = action,
+            user = user,
+            serverId = viewModel.serverId,
+            isPlaintext = viewModel.isPlaintext,
+            result = result,
+            viewModel = actionsViewModel,
+            onDismiss = {
+                actionsViewModel.resetResult()
+                action = null
             }
-        }
+        )
     }
 }
 
 @Composable
-private fun ErrorCard(error: AdError) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color.Red.copy(alpha = 0.1f)),
-        shape = RoundedCornerShape(8.dp)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = stringResource(errorToDisplayString(error.kind)),
-                fontWeight = FontWeight.Bold,
-                color = Color.Red
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            val rawMsg = error.rawMessage ?: ""
-            if (rawMsg.isNotEmpty()) {
-                Text(text = rawMsg, color = Color.DarkGray)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun UserDetailSheet(
-    user: AdUser,
-    onAction: (UserAction) -> Unit,
-    onDismissRequest: () -> Unit
+internal fun SearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceBright
 ) {
-    val clipboardManager = LocalClipboardManager.current
-    var showGroupsDialog by remember { mutableStateOf(false) }
-
-    ModalBottomSheet(onDismissRequest = onDismissRequest) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            // Header: "Пользователь"
-            Text(
-                text = stringResource(R.string.users_title),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-            // displayName — bold
-            Text(
-                text = user.displayName ?: "",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Login row with copy
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(R.string.users_login),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                    Text(
-                        text = user.sAMAccountName ?: "",
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-                IconButton(onClick = {
-                    val text = user.sAMAccountName ?: return@IconButton
-                    clipboardManager.setText(AnnotatedString(text))
-                }) {
-                    Icon(
-                        imageVector = ContentCopyIcon,
-                        contentDescription = stringResource(R.string.action_copy),
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
+    val focus = LocalFocusManager.current
+    TextField(
+        value = query,
+        onValueChange = onQueryChange,
+        placeholder = { Text(placeholder) },
+        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+        trailingIcon = if (query.isEmpty()) {
+            null
+        } else {
+            {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Default.Close, contentDescription = stringResource(R.string.action_clear))
                 }
             }
+        },
+        singleLine = true,
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = containerColor,
+            unfocusedContainerColor = containerColor,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent
+        ),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions { focus.clearFocus() },
+        modifier = modifier
+            .widthIn(max = MaxContentWidth)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+    )
+}
 
-            // Email row with copy (only if present)
-            if (!user.mail.isNullOrBlank()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.users_mail),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                        Text(
-                            text = user.mail,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = {
-                        clipboardManager.setText(AnnotatedString(user.mail))
-                    }) {
-                        Icon(
-                            imageVector = ContentCopyIcon,
-                            contentDescription = stringResource(R.string.action_copy),
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                }
-            }
+@Composable
+private fun UserList(
+    uiState: UsersViewModel.UsersUiState,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onUserClick: (AdUser) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val users = uiState.users
+    val listState = rememberLazyListState()
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Groups — button to open dialog
-            Button(
-                onClick = { showGroupsDialog = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = stringResource(R.string.membership_groups, user.groups.size),
-                )
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Status — single line
-            val statusColor = when {
-                !user.enabled -> Color(0xFFF44336)
-                user.lockedOut -> Color(0xFFF44336)
-                else -> Color(0xFF4CAF50)
-            }
-            val statusText = buildString {
-                append(
-                    if (user.enabled) stringResource(R.string.users_enabled)
-                    else stringResource(R.string.users_disabled)
-                )
-                append("\u00A0\u00B7\u00A0")
-                append(
-                    if (user.lockedOut) stringResource(R.string.users_locked)
-                    else stringResource(R.string.users_unlocked)
-                )
-            }
-            Text(
-                text = statusText,
-                color = statusColor,
-                fontWeight = FontWeight.Medium
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Action buttons — full-width vertical stack
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = { onAction(UserAction.ChangePassword) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_change_password))
-                }
-                Button(
-                    onClick = { onAction(UserAction.ModifyGroups) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_modify_groups))
-                }
-                Button(
-                    onClick = { onAction(UserAction.RenameUser) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_rename_user))
-                }
-                Button(
-                    onClick = { onAction(UserAction.ToggleEnabled) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        if (user.enabled) stringResource(R.string.action_toggle_disable)
-                        else stringResource(R.string.action_toggle_enable)
-                    )
-                }
-                Button(
-                    onClick = { onAction(UserAction.Properties) },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(stringResource(R.string.action_account_properties))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(32.dp))
+    // Results of a new query start from the top; "load more" and refresh keep the position.
+    var shownQuery by remember { mutableStateOf(uiState.query) }
+    LaunchedEffect(users) {
+        if (shownQuery != uiState.query) {
+            shownQuery = uiState.query
+            listState.scrollToItem(0)
         }
     }
 
-    if (showGroupsDialog) {
-        UserGroupsDialog(
-            groups = user.groups,
-            onDismiss = { showGroupsDialog = false }
-        )
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(uiState.loading) { if (!uiState.loading) pulled = false }
+
+    Column(modifier = modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .widthIn(max = MaxContentWidth)
+                .fillMaxWidth()
+                .height(16.dp)
+                .padding(horizontal = 32.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (uiState.loading && !pulled) LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+        PullToRefreshBox(
+            isRefreshing = pulled && uiState.loading,
+            onRefresh = {
+                pulled = true
+                onRefresh()
+            },
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .widthIn(max = MaxContentWidth)
+                    .fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
+            ) {
+                uiState.error?.let { error ->
+                    item(key = "error") {
+                        ErrorCard(error, modifier = Modifier.padding(bottom = 12.dp), onRetry = onRefresh)
+                    }
+                }
+                if (users.isEmpty() && !uiState.loading && uiState.error == null) {
+                    item(key = "empty") {
+                        EmptyState(Icons.Default.Search, stringResource(R.string.users_no_results))
+                    }
+                }
+                itemsIndexed(users, key = { _, user -> user.dn }) { index, user ->
+                    UserItem(user, ListItemDefaults.segmentedShapes(index, users.size), onUserClick)
+                }
+                if (uiState.nextCookie != null && users.isNotEmpty()) {
+                    item(key = "more") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.users_truncated, users.size),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FilledTonalButton(onClick = onLoadMore, enabled = !uiState.loading) {
+                                Text(stringResource(R.string.users_load_more))
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-/** Map error kind to a display string resource. */
-private fun errorToDisplayString(kind: AdError.Kind): Int = when (kind) {
-    AdError.Kind.INVALID_CREDENTIALS -> R.string.error_invalid_credentials
-    AdError.Kind.ACCOUNT_DISABLED -> R.string.error_account_disabled
-    AdError.Kind.ACCOUNT_LOCKED -> R.string.error_account_locked
-    AdError.Kind.PASSWORD_POLICY -> R.string.error_password_policy
-    AdError.Kind.WRONG_OLD_PASSWORD -> R.string.error_wrong_old_password
-    AdError.Kind.MUST_CHANGE_PASSWORD -> R.string.error_must_change_password
-    AdError.Kind.INSUFFICIENT_RIGHTS -> R.string.error_insufficient_rights
-    AdError.Kind.NOT_FOUND -> R.string.error_not_found
-    AdError.Kind.INSECURE_CHANNEL -> R.string.error_insecure_channel
-    AdError.Kind.TIMEOUT -> R.string.error_timeout
-    AdError.Kind.VALIDATION -> R.string.error_invalid_new_cn
-    AdError.Kind.SERVER_MISMATCH -> R.string.error_server_mismatch
-    AdError.Kind.NETWORK -> R.string.error_hint_network
-    AdError.Kind.TLS -> R.string.error_hint_tls
-    AdError.Kind.UNKNOWN -> R.string.error_hint_network
+@Composable
+private fun UserItem(user: AdUser, shapes: ListItemShapes, onClick: (AdUser) -> Unit) {
+    SegmentedListItem(
+        colors = segmentColors(),
+        onClick = { onClick(user) },
+        shapes = shapes,
+        leadingContent = { Avatar(user) },
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                user.sAMAccountName?.takeIf { it != user.title }?.let {
+                    Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                UserStatus(user)
+            }
+        }
+    ) {
+        Text(user.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
+
+/** Nothing for a normal account; "Locked" is louder than "Disabled", because it needs attention. */
+@Composable
+internal fun UserStatus(user: AdUser) {
+    if (user.enabled && !user.lockedOut) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (!user.enabled) {
+            StatusLabel(
+                text = stringResource(R.string.users_disabled),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (user.lockedOut) {
+            StatusLabel(
+                text = stringResource(R.string.users_locked),
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer
+            )
+        }
+    }
+}
+
+@Composable
+internal fun Avatar(user: AdUser, size: Dp = 40.dp) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (user.enabled) colors.primaryContainer else colors.surfaceVariant,
+        contentColor = if (user.enabled) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        // The name is right next to it, a screen reader does not need the initials.
+        modifier = Modifier
+            .size(size)
+            .clearAndSetSemantics {}
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = initials(user.title),
+                style = if (size > 40.dp) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall
+            )
+        }
+    }
+}
+
+/** "Иванов Пётр Иванович" → "ИП", "svc-backup" → "S". */
+internal fun initials(title: String): String =
+    title.split(' ').filter { it.firstOrNull()?.isLetterOrDigit() == true }.take(2)
+        .joinToString("") { it.take(1).uppercase() }

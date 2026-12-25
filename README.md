@@ -29,7 +29,7 @@ ADM Lite is a native Android application for IT administrators who need to manag
 - **Rename users** — updates `givenName`, `sn`, `displayName` and renames CN/DN. `sAMAccountName` and UPN are unchanged
 - **Toggle account state** — enable or disable user accounts
 - **Unlock account** — reset `lockoutTime` and `badPwdCount`
-- **Account properties** — force password change, password never expires, user cannot change password
+- **Account properties** — force password change, password never expires
 - **Reset password** — admin reset over a secure channel
 
 ### Group Operations
@@ -71,6 +71,7 @@ com.adm.lite/
 ├── model/                     # Domain models (AdServer, AdUser, AdGroup, etc.)
 └── ui/
     ├── actions/               # User action dialogs (password, groups, rename)
+    ├── common/                # Shared components (cards, fields, labels)
     ├── connect/               # Login/connection screen
     ├── nav/                   # Navigation graph
     ├── servers/               # Server list + editor
@@ -92,11 +93,11 @@ com.adm.lite/
 | Layer | Technology |
 |-------|-----------|
 | Language | Kotlin 2.4.20 |
-| UI | Jetpack Compose (BOM 2026.08) + Material 3 |
-| Navigation | Navigation Compose 2.9.8 |
-| Database | Room 2.8.4 |
-| Preferences | DataStore 1.1.7 |
-| LDAP | UnboundID LDAP SDK 7.0.5 |
+| UI | Jetpack Compose (BOM 2026.12) + Material 3 Expressive 1.5 |
+| Navigation | Navigation Compose 2.10.2 |
+| Database | Room 2.8.5 |
+| Preferences | DataStore 1.3.0 |
+| LDAP | UnboundID LDAP SDK 7.0.7 |
 | Crypto | Android Keystore (AES-256-GCM) |
 | Concurrency | Kotlin Coroutines 1.11.0 |
 | Testing | JUnit 4 + Robolectric 4.17 |

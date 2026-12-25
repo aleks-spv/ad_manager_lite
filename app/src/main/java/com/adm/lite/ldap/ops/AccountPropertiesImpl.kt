@@ -62,8 +62,7 @@ class AccountPropertiesImpl(
 
                     AccountProperties(
                         forcePasswordChange = pwdLastSet == 0L,
-                        passwordNeverExpires = (uac and UF_DONT_EXPIRE_PASSWD) != 0,
-                        userCannotChangePassword = (uac and UF_PASSWD_CANT_CHANGE) != 0
+                        passwordNeverExpires = (uac and UF_DONT_EXPIRE_PASSWD) != 0
                     )
                 }
                 Result.success(props)
@@ -148,24 +147,13 @@ class AccountPropertiesImpl(
         }
     }
 
-    private fun computeNewUac(currentUac: Int, props: AccountProperties): Int {
-        var uac = currentUac
-        uac = if (props.passwordNeverExpires) {
-            uac or UF_DONT_EXPIRE_PASSWD
+    private fun computeNewUac(currentUac: Int, props: AccountProperties): Int =
+        if (props.passwordNeverExpires) {
+            currentUac or UF_DONT_EXPIRE_PASSWD
         } else {
-            uac and UF_DONT_EXPIRE_PASSWD.inv()
+            currentUac and UF_DONT_EXPIRE_PASSWD.inv()
         }
-        uac = if (props.userCannotChangePassword) {
-            uac or UF_PASSWD_CANT_CHANGE
-        } else {
-            uac and UF_PASSWD_CANT_CHANGE.inv()
-        }
-        return uac
-    }
 }
 
 /** DONT_EXPIRE_PASSWORD */
 private const val UF_DONT_EXPIRE_PASSWD = 0x10000
-
-/** PASSWD_CANT_CHANGE */
-private const val UF_PASSWD_CANT_CHANGE = 0x40

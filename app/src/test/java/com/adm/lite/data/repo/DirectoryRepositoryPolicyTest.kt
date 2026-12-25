@@ -120,8 +120,7 @@ class DirectoryRepositoryPolicyTest {
             Result.success(
                 AccountProperties(
                     forcePasswordChange = false,
-                    passwordNeverExpires = false,
-                    userCannotChangePassword = false
+                    passwordNeverExpires = false
                 )
             )
         override suspend fun set(userDn: String, properties: AccountProperties): Result<Unit> =

@@ -117,11 +117,13 @@ interface ToggleAccountEnabledUseCase {
 
 /**
  * Read / write per-user account properties (UAC flags) in Active Directory.
+ *
+ * "User cannot change password" is deliberately absent: AD ignores that UAC bit, the
+ * restriction is an access-control entry on the user object.
  */
 data class AccountProperties(
     val forcePasswordChange: Boolean = false,
-    val passwordNeverExpires: Boolean,
-    val userCannotChangePassword: Boolean
+    val passwordNeverExpires: Boolean
 )
 
 /**

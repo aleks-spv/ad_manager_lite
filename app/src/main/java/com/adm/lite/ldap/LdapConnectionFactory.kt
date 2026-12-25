@@ -30,10 +30,7 @@ import com.unboundid.util.ssl.TrustAllTrustManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayInputStream
 import java.security.KeyStore
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
@@ -117,10 +114,7 @@ class LdapConnectionFactory(private val settings: SettingsStore) : LdapConnector
                 TrustAllTrustManager()
             }
             appSettings.customCaPem != null -> {
-                val cf = CertificateFactory.getInstance("X.509")
-                val certs = cf.generateCertificates(
-                    ByteArrayInputStream(appSettings.customCaPem.toByteArray())
-                )
+                val certs = parseCertificates(appSettings.customCaPem.toByteArray())
 
                 val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
                     load(null, null)

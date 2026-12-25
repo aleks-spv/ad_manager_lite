@@ -143,7 +143,7 @@ class ModifyGroupsImplTest {
     }
 
     @Test
-    fun modifyGroups_partialAddFailure_returnsAppliedBeforeFailure() = runBlocking {
+    fun modifyGroups_partialAddFailure_reportsEveryFailedGroup() = runBlocking {
         var callCount = 0
         val fakeExecutor = object : LdapExecutor {
             override suspend fun <T> execute(block: (LDAPConnection) -> T): T {
@@ -152,7 +152,7 @@ class ModifyGroupsImplTest {
                     // First DN succeeds
                     return Unit as T
                 }
-                // Second DN fails — stops further processing
+                // The rest are rejected one by one
                 throw LDAPException(ResultCode.OPERATIONS_ERROR, "access denied")
             }
         }
@@ -167,10 +167,7 @@ class ModifyGroupsImplTest {
         val applied = result.getOrNull()!!
         assertEquals(1, applied.appliedDns.size)
         assertEquals("cn=grp1,dc=test", applied.appliedDns[0])
-        assertEquals(1, applied.failures.size)
-        val (failedDn, error) = applied.failures[0]
-        assertEquals("cn=grp2,dc=test", failedDn)
-        assertNotNull(error)
+        assertEquals(listOf("cn=grp2,dc=test", "cn=grp3,dc=test"), applied.failures.map { it.first })
     }
 
     @Test

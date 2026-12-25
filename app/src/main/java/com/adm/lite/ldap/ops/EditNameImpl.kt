@@ -72,10 +72,10 @@ class EditNameImpl(
 
                 val effectiveFirst = newFirstName ?: curGivenName
                 val effectiveLast = newLastName ?: curSn
-                val newCn = listOfNotNull(
-                    effectiveLast.takeIf { it.isNotBlank() },
-                    effectiveFirst.takeIf { it.isNotBlank() }
-                ).joinToString(" ")
+                if (effectiveFirst == curGivenName && effectiveLast == curSn) {
+                    return@withContext Result.success(userDn)
+                }
+                val newCn = replaceName(curCn, curGivenName, curSn, effectiveFirst, effectiveLast)
 
                 // Validate final CN
                 if (Validators.validateNewCn(newCn) != null) {
@@ -111,12 +111,12 @@ class EditNameImpl(
                         Modification(ModificationType.REPLACE, "sn", newLastName)
                     )
                 }
-                // displayName follows the CN convention ("Фамилия Имя").
-                if (newCn.isNotBlank()) {
-                    modifications.add(
-                        Modification(ModificationType.REPLACE, "displayName", newCn)
-                    )
-                }
+                val newDisplayName = current.getAttributeValue("displayName")
+                    ?.let { replaceName(it, curGivenName, curSn, effectiveFirst, effectiveLast) }
+                    ?: newCn
+                modifications.add(
+                    Modification(ModificationType.REPLACE, "displayName", newDisplayName)
+                )
 
                 if (modifications.isNotEmpty()) {
                     try {
@@ -155,5 +155,30 @@ class EditNameImpl(
                 )
             }
         }
+    }
+
+    /**
+     * Swaps the first/last name inside [current] and keeps everything after them, such as a
+     * patronymic: "Иванов Иван Иванович" + "Пётр" → "Иванов Пётр Иванович". Both "Last First"
+     * and "First Last" orders are recognised; an unrelated value becomes "Last First".
+     */
+    private fun replaceName(
+        current: String,
+        oldFirst: String,
+        oldLast: String,
+        newFirst: String,
+        newLast: String
+    ): String {
+        val lastFirst = "$newLast $newFirst".trim()
+        val variants = listOf(
+            "$oldLast $oldFirst".trim() to lastFirst,
+            "$oldFirst $oldLast".trim() to "$newFirst $newLast".trim()
+        )
+        for ((old, new) in variants) {
+            if (old.isEmpty() || !current.startsWith(old, ignoreCase = true)) continue
+            val rest = current.drop(old.length)
+            if (rest.isEmpty() || rest.startsWith(" ")) return new + rest
+        }
+        return lastFirst
     }
 }

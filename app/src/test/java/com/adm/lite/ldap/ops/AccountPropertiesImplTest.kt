@@ -95,8 +95,7 @@ class AccountPropertiesImplTest {
             userDn,
             AccountProperties(
                 forcePasswordChange = false,
-                passwordNeverExpires = false,
-                userCannotChangePassword = false
+                passwordNeverExpires = false
             )
         )
 
@@ -119,8 +118,7 @@ class AccountPropertiesImplTest {
             userDn,
             AccountProperties(
                 forcePasswordChange = false,
-                passwordNeverExpires = true,
-                userCannotChangePassword = false
+                passwordNeverExpires = true
             )
         )
 
@@ -142,8 +140,7 @@ class AccountPropertiesImplTest {
             userDn,
             AccountProperties(
                 forcePasswordChange = true,
-                passwordNeverExpires = false,
-                userCannotChangePassword = false
+                passwordNeverExpires = false
             )
         )
 
@@ -159,6 +156,5 @@ class AccountPropertiesImplTest {
 
         assertEquals(false, props.forcePasswordChange)
         assertEquals(false, props.passwordNeverExpires)
-        assertEquals(false, props.userCannotChangePassword)
     }
 }

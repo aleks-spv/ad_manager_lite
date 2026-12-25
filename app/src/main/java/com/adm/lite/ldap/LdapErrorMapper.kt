@@ -33,6 +33,7 @@ class LdapErrorMapper {
 
     /** Hex-code → Kind mapping (the authoritative AD error code table). */
     private val hexToKind: Map<String, Kind> = mapOf(
+        "56" to Kind.WRONG_OLD_PASSWORD,
         "525" to Kind.NOT_FOUND,
         "52B" to Kind.WRONG_OLD_PASSWORD,
         "52C" to Kind.PASSWORD_POLICY,
@@ -53,9 +54,11 @@ class LdapErrorMapper {
         8 to Kind.INSECURE_CHANNEL,
         12 to Kind.TLS,
         19 to Kind.PASSWORD_POLICY,
+        20 to Kind.ALREADY_EXISTS,
         48 to Kind.INVALID_CREDENTIALS,
         49 to Kind.INVALID_CREDENTIALS,
         50 to Kind.INSUFFICIENT_RIGHTS,
+        68 to Kind.ALREADY_EXISTS,
         32 to Kind.NOT_FOUND,
         81 to Kind.NETWORK,
         91 to Kind.NETWORK,
@@ -70,6 +73,15 @@ class LdapErrorMapper {
          * "data", such as "metadata 52D".
          */
         private val HEX_REGEX = Regex("\\bdata ([0-9a-fA-F]{1,8})", RegexOption.IGNORE_CASE)
+
+        /**
+         * Win32 code that opens the message of a failed write: `0000052D: SvcErr: ..., data 0`.
+         * There the `data` field is always 0, so this prefix is the only usable code.
+         */
+        private val PREFIX_REGEX = Regex("^\\s*([0-9a-fA-F]{8}):")
+
+        /** A rejected certificate is reported by the SDK as a plain connect error. */
+        private val TLS_REGEX = Regex("(SSL|Cert)\\w*Exception|peer certificate|hostname verif", RegexOption.IGNORE_CASE)
     }
 
     /**
@@ -108,7 +120,9 @@ class LdapErrorMapper {
         val hexData = extractHex(diagMsg)
 
         // Determine Kind: try hex mapping first, then fallback by resultCode
-        val kind = findKind(hexData, rawResultCode)
+        val kind = findKind(hexData, rawResultCode).let {
+            if (it == Kind.NETWORK && TLS_REGEX.containsMatchIn(diagMsg)) Kind.TLS else it
+        }
 
         return AdError(
             kind = kind,
@@ -119,8 +133,12 @@ class LdapErrorMapper {
     }
 
     private fun extractHex(diagnosticMessage: String): String? {
-        return HEX_REGEX.find(diagnosticMessage)?.groupValues?.get(1)
+        val data = HEX_REGEX.find(diagnosticMessage)?.groupValues?.get(1)?.let { normalizeHex(it) }
+        if (data != null && data != "0") return data
+        return PREFIX_REGEX.find(diagnosticMessage)?.groupValues?.get(1)
             ?.let { normalizeHex(it) }
+            ?.takeIf { it in hexToKind }
+            ?: data
     }
 
     /**

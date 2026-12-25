@@ -34,6 +34,7 @@ class ServerRepository(
     suspend fun get(id: Long): AdServer? =
         dao.getById(id)?.toDomain()
 
+    /** @param password new password to remember, or null to keep the one already stored */
     suspend fun save(server: AdServer, password: String?): Long {
         val id = if (server.id == 0L) {
             dao.insert(server.toEntity())
@@ -41,10 +42,10 @@ class ServerRepository(
             dao.update(server.toEntity())
             server.id
         }
-        if (server.rememberPassword && password != null) {
-            credentials.put(id, password)
-        } else {
+        if (!server.rememberPassword) {
             credentials.clear(id)
+        } else if (password != null) {
+            credentials.put(id, password)
         }
         return id
     }

@@ -23,8 +23,7 @@ ENV PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PA
 
 RUN yes | sdkmanager --licenses > /dev/null || true
 
-RUN sdkmanager --install "platform-tools" "platforms;android-37.0" "build-tools;36.0.0"
-#RUN sdkmanager --install "platform-tools" "platforms;android-37" "build-tools;37.0.0"
+RUN sdkmanager --install "platform-tools" "platforms;android-37.1" "build-tools;36.0.0"
 
 RUN curl -fsSL https://services.gradle.org/distributions/gradle-9.6.0-bin.zip \
     -o /tmp/gradle.zip && \

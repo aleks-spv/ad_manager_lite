@@ -296,7 +296,7 @@ class LdapErrorMapperTest {
     fun `map LDAPException with word ending in data does not extract hexData`() {
         // "metadata 52D" must NOT be parsed as the AD code 52D:
         // the hex token has to be preceded by a word boundary.
-        val diag = "0000052D: LdapErr: DSID-0C0903A9, comment: metadata 52D"
+        val diag = "80090308: LdapErr: DSID-0C0903A9, comment: metadata 52D"
         val ex = makeExceptionRaw(49, diag)
         val err = mapper.map(ex)
         assertNull(err.hexData)

@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
+val TIMEOUT_RANGE_MS = 1_000..120_000
+
 data class AppSettings(
     val requireSecureChannelForPassword: Boolean = true,
     val connectTimeoutMs: Int = 10_000,

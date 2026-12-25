@@ -18,10 +18,8 @@ package com.adm.lite.ui.connect
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.adm.lite.data.repo.DirectoryRepository
 import com.adm.lite.data.repo.ServerRepository
 import com.adm.lite.ldap.LdapSession
-import com.adm.lite.model.AdError
 import com.adm.lite.model.AdServer
 import com.adm.lite.model.ConnectionState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,14 +30,13 @@ import kotlinx.coroutines.launch
 
 class ConnectViewModel(
     private val serverRepository: ServerRepository,
-    private val session: LdapSession,
-    private val directoryRepository: DirectoryRepository
+    private val session: LdapSession
 ) : ViewModel() {
 
     data class ConnectUiState(
         val server: AdServer? = null,
+        /** State of the shared session as seen by [server]: another server's session does not count. */
         val connectionState: ConnectionState = ConnectionState.Disconnected,
-        val error: AdError? = null,
         val savedPassword: String? = null,
         val credentialsLost: Boolean = false,
         val shouldNavigateToUsers: Boolean = false
@@ -48,54 +45,37 @@ class ConnectViewModel(
     private val _uiState = MutableStateFlow(ConnectUiState())
     val uiState: StateFlow<ConnectUiState> = _uiState.asStateFlow()
 
-    init {
+    fun load(serverId: Long) {
+        // LaunchedEffect calls this again after rotation and when coming back to the screen.
+        if (_uiState.value.server?.id == serverId) return
         viewModelScope.launch {
-            session.state.collect { state ->
-                _uiState.update { current ->
-                    val newState = current.copy(connectionState = state)
-                    // Clear error when transitioning away from Failed
-                    val updatedError = when (state) {
-                        is ConnectionState.Connected,
-                        is ConnectionState.Disconnected -> null
-                        is ConnectionState.Failed -> state.error
-                        else -> current.error
-                    }
-                    if (updatedError != current.error) {
-                        newState.copy(error = updatedError)
-                    } else {
-                        newState
-                    }
-                }
+            val server = serverRepository.get(serverId) ?: return@launch
+            val savedPassword = if (server.rememberPassword) serverRepository.savedPassword(serverId) else null
+            _uiState.update {
+                it.copy(
+                    server = server,
+                    savedPassword = savedPassword,
+                    // rememberPassword is set but the stored blob was unreadable
+                    // and has been cleared — the user must type the password again.
+                    credentialsLost = server.rememberPassword && savedPassword == null
+                )
             }
+            session.state.collect { showSessionState(serverId) }
         }
     }
 
-    fun load(serverId: Long) {
-        viewModelScope.launch {
-            val server = serverRepository.get(serverId)
-            if (server != null) {
-                val savedPwd = if (server.rememberPassword) {
-                    serverRepository.savedPassword(serverId)
-                } else {
-                    null
-                }
-                _uiState.update {
-                    it.copy(
-                        server = server,
-                        savedPassword = savedPwd,
-                        // rememberPassword is set but the stored blob was unreadable
-                        // and has been cleared — the user must type the password again.
-                        credentialsLost = server.rememberPassword && savedPwd == null
-                    )
-                }
-            }
-        }
+    private fun showSessionState(serverId: Long) {
+        val own = if (session.currentServerId == serverId) session.state.value else ConnectionState.Disconnected
+        _uiState.update { it.copy(connectionState = own) }
     }
 
     fun connect(password: String) {
+        val server = _uiState.value.server ?: return
+        if (_uiState.value.connectionState is ConnectionState.Connecting) return
+        _uiState.update { it.copy(connectionState = ConnectionState.Connecting) }
         viewModelScope.launch {
-            val server = uiState.value.server ?: return@launch
             val result = session.bind(server, password)
+            showSessionState(server.id)
             if (result.isSuccess) {
                 _uiState.update { it.copy(shouldNavigateToUsers = true) }
             }

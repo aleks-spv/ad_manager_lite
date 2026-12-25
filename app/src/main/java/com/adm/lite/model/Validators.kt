@@ -24,7 +24,7 @@ object Validators {
 
     @StringRes
     fun validateServerName(v: String): Int? {
-        if (v.isBlank()) return R.string.error_invalid_host
+        if (v.isBlank()) return R.string.validation_required
         return null
     }
 

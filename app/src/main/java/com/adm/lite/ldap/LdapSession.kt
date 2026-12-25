@@ -20,12 +20,14 @@ import com.adm.lite.model.AdError
 import com.adm.lite.model.AdError.Kind
 import com.adm.lite.model.AdServer
 import com.adm.lite.model.ConnectionState
+import com.adm.lite.model.TlsMode
 import com.unboundid.ldap.sdk.LDAPConnection
 import com.unboundid.ldap.sdk.LDAPException
-import com.unboundid.ldap.sdk.LDAPResult
 import com.unboundid.ldap.sdk.ResultCode
 import com.unboundid.ldap.sdk.SimpleBindRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +68,10 @@ class LdapSession(
     var currentServerName: String? = null
         private set
 
+    /** True when the current server is used without any encryption. */
+    val isPlaintext: Boolean
+        get() = lastServer?.tlsMode == TlsMode.PLAIN
+
     /** Credentials for the last successful [bind], cached for transparent reconnection. */
     @Volatile
     private var lastServer: AdServer? = null
@@ -82,60 +88,66 @@ class LdapSession(
     /**
      * Bind to the given [AdServer] using the provided password.
      *
-     * Creates a new connection, stores it before bind attempt (for diagnostics on failure),
-     * and updates state accordingly. Connection is discarded if bind fails.
+     * Creates a new connection and updates state accordingly. Connection is discarded
+     * if bind fails.
      */
     suspend fun bind(server: AdServer, password: String): Result<Unit> {
-        _state.value = ConnectionState.Connecting
-
         return try {
             withContext(Dispatchers.IO) {
                 mutex.withLock {
                     clearConnectionLocked()
-
+                    currentServerId = server.id
+                    currentServerName = server.name
+                    _state.value = ConnectionState.Connecting
                     try {
-                        val conn = factory.connect(server)
-                        connection = conn
-                        currentServerId = server.id
-                        currentServerName = server.name
-
-                        val result = conn.bind(SimpleBindRequest(server.bindDn, password))
-                        if (result.resultCode == ResultCode.SUCCESS) {
-                            baseDn = server.baseDn
-                            lastServer = server
-                            lastPassword = password
-                            _state.value = ConnectionState.Connected(server.id, server.bindDn)
-                            Result.success(Unit)
-                        } else {
-                            val adError = errors.map(result)
-                            clearConnectionLocked()
-                            _state.value = ConnectionState.Failed(adError)
-                            Result.failure(adError)
-                        }
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        clearConnectionLocked()
-                        throw e
-                    } catch (e: LDAPException) {
-                        val adError = errors.map(e)
-                        clearConnectionLocked()
-                        _state.value = ConnectionState.Failed(adError)
-                        Result.failure(adError)
+                        connection = openConnection(server, password)
+                        baseDn = server.baseDn
+                        lastServer = server
+                        lastPassword = password
+                        _state.value = ConnectionState.Connected(server.id, server.bindDn)
+                        Result.success(Unit)
                     } catch (e: AdError) {
-                        // e.g. TLS setup failure from LdapConnectionFactory
-                        clearConnectionLocked()
                         _state.value = ConnectionState.Failed(e)
                         Result.failure(e)
-                    } catch (e: Exception) {
-                        clearConnectionLocked()
-                        val adError = AdError(Kind.UNKNOWN, null, null, e.message ?: "Bind failed")
-                        _state.value = ConnectionState.Failed(adError)
-                        Result.failure(adError)
+                    } catch (e: CancellationException) {
+                        _state.value = ConnectionState.Disconnected
+                        throw e
                     }
                 }
             }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            _state.value = ConnectionState.Disconnected
+        } catch (e: CancellationException) {
+            // The caller left while the blocking bind was finishing: nobody owns the result.
+            withContext(NonCancellable + Dispatchers.IO) {
+                mutex.withLock {
+                    if (lastServer === server) {
+                        clearConnectionLocked()
+                        _state.value = ConnectionState.Disconnected
+                    }
+                }
+            }
             throw e
+        }
+    }
+
+    /**
+     * Connect and bind; the connection is closed again on any failure.
+     *
+     * @throws AdError when the server cannot be reached or rejects the credentials
+     */
+    private suspend fun openConnection(server: AdServer, password: String): LDAPConnection {
+        var conn: LDAPConnection? = null
+        try {
+            conn = factory.connect(server)
+            val result = conn.bind(SimpleBindRequest(server.bindDn, password))
+            if (result.resultCode != ResultCode.SUCCESS) throw errors.map(result)
+            return conn
+        } catch (e: Exception) {
+            conn?.close()
+            throw when (e) {
+                is CancellationException, is AdError -> e
+                is LDAPException -> errors.map(e)
+                else -> AdError(Kind.UNKNOWN, null, null, e.message ?: "Connection failed")
+            }
         }
     }
 
@@ -155,7 +167,8 @@ class LdapSession(
      * are discarded.
      */
     suspend fun disconnect() {
-        mutex.withLock { clearConnectionLocked() }
+        // Closing sends an unbind request, and Android forbids network I/O on the main thread.
+        withContext(Dispatchers.IO) { mutex.withLock { clearConnectionLocked() } }
         _state.value = ConnectionState.Disconnected
     }
 
@@ -172,17 +185,14 @@ class LdapSession(
     override suspend fun <T> execute(block: (LDAPConnection) -> T): T {
         return withContext(Dispatchers.IO) {
             mutex.withLock {
-                val conn = connection
-                    ?: throw AdError(
-                        kind = Kind.NETWORK, resultCode = null, hexData = null,
-                        rawMessage = "Not connected"
-                    )
-                if (conn.isConnected) {
+                val conn = connection?.takeIf { it.isConnected } ?: rebindOrThrowLocked()
+                try {
                     block(conn)
-                } else {
-                    conn.close()
-                    val newConn = rebindOrThrowLocked()
-                    block(newConn)
+                } catch (e: LDAPException) {
+                    // After a network switch the socket still looks alive but never answers.
+                    // Drop it, so the next operation reconnects instead of timing out again.
+                    if (e.resultCode in DEAD_CONNECTION_CODES) conn.close()
+                    throw e
                 }
             }
         }
@@ -191,78 +201,36 @@ class LdapSession(
     /**
      * Re-connect and re-bind using the credentials from the last successful [bind].
      *
-     * Active Directory closes idle connections via MaxIdleTime (~30 min by default),
+     * Active Directory closes idle connections via MaxIdleTime (~15 min by default),
      * so the first operation after an idle period would otherwise fail with a raw
-     * network error. This method exists to restore the connection transparently,
-     * so callers of [execute] never have to handle a dead socket themselves.
-     *
-     * The password lives only in the [lastPassword] field, which is [String]-valued
-     * and [Volatile]-visible; it is cleared by [disconnect].
+     * network error. A network failure keeps the cached credentials, so the next
+     * operation can try again; any other failure drops the password, because every
+     * replay of a wrong password counts towards the account lockout.
      *
      * @throws AdError if no cached credentials exist or reconnection fails
      */
     private suspend fun rebindOrThrowLocked(): LDAPConnection {
-        val server = lastServer ?: throw AdError(
-            kind = Kind.NETWORK, resultCode = null, hexData = null,
-            rawMessage = "Not connected"
-        )
-        val password = lastPassword ?: throw AdError(
-            kind = Kind.NETWORK, resultCode = null, hexData = null,
-            rawMessage = "Not connected"
-        )
-
-        val candidate = withContext(Dispatchers.IO) {
-            try {
-                factory.connect(server)
-            } catch (e: LDAPException) {
-                val adError = errors.map(e)
-                connection = null
-                _state.value = ConnectionState.Failed(adError)
-                throw adError
-            } catch (e: AdError) {
-                connection = null
-                _state.value = ConnectionState.Failed(e)
-                throw e
-            } catch (e: Exception) {
-                val adError = AdError(Kind.UNKNOWN, null, null, e.message ?: "Reconnect failed")
-                connection = null
-                _state.value = ConnectionState.Failed(adError)
-                throw adError
-            }
+        val server = lastServer
+        val password = lastPassword
+        if (server == null || password == null) {
+            throw AdError(Kind.NETWORK, null, null, "Not connected")
         }
-
+        connection?.close()
+        connection = null
         try {
-            val result = candidate.bind(SimpleBindRequest(server.bindDn, password))
-            if (result.resultCode != ResultCode.SUCCESS) {
-                val adError = errors.map(result)
-                candidate.close()
-                connection = null
-                _state.value = ConnectionState.Failed(adError)
-                throw adError
+            return openConnection(server, password).also {
+                connection = it
+                _state.value = ConnectionState.Connected(server.id, server.bindDn)
             }
-        } catch (e: LDAPException) {
-            val adError = errors.map(e)
-            candidate.close()
-            connection = null
-            _state.value = ConnectionState.Failed(adError)
-            throw adError
         } catch (e: AdError) {
-            candidate.close()
-            connection = null
+            if (e.kind != Kind.NETWORK && e.kind != Kind.TIMEOUT) lastPassword = null
             _state.value = ConnectionState.Failed(e)
             throw e
-        } catch (e: Exception) {
-            val adError = AdError(Kind.UNKNOWN, null, null, e.message ?: "Reconnect failed")
-            candidate.close()
-            connection = null
-            _state.value = ConnectionState.Failed(adError)
-            throw adError
         }
+    }
 
-        connection?.close()
-        connection = candidate
-        baseDn = server.baseDn
-        _state.value = ConnectionState.Connected(server.id, server.bindDn)
-        return candidate
+    private companion object {
+        val DEAD_CONNECTION_CODES =
+            setOf(ResultCode.TIMEOUT, ResultCode.SERVER_DOWN, ResultCode.CONNECT_ERROR)
     }
 }

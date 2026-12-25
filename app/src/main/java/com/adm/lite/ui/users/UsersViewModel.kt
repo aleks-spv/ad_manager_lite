@@ -19,150 +19,116 @@ package com.adm.lite.ui.users
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.adm.lite.data.repo.DirectoryRepository
-import com.adm.lite.data.repo.ServerRepository
 import com.adm.lite.ldap.LdapSession
 import com.adm.lite.model.AdError
 import com.adm.lite.model.AdUser
 import com.adm.lite.model.ConnectionState
+import com.adm.lite.model.toAdError
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 class UsersViewModel(
     private val directory: DirectoryRepository,
-    private val servers: ServerRepository,
     private val session: LdapSession
 ) : ViewModel() {
 
     data class UsersUiState(
         val query: String = "",
-        val loading: Boolean = false,
-        val allUsers: List<AdUser> = emptyList(),
+        val loading: Boolean = true,
         val users: List<AdUser> = emptyList(),
         val selected: AdUser? = null,
         val error: AdError? = null,
-        val truncated: Boolean = false,
-        val hasMore: Boolean = false,
-        val nextCookie: String? = null,
-        val connected: Boolean = false,
-        val serverBaseDn: String = ""
+        /** Paging cookie; not null while the server has more results. */
+        val nextCookie: String? = null
     )
 
     private val _uiState = MutableStateFlow(UsersUiState())
     val uiState: StateFlow<UsersUiState> = _uiState.asStateFlow()
 
-    /** Raw text of the search box; drives the debounced server-side search. */
-    private val queryFlow = MutableStateFlow("")
+    /** The only running search. A new one replaces it, so a late answer never overwrites a newer one. */
+    private var searchJob: Job? = null
 
-    val currentServerId: Long
-        get() = when (val s = session.state.value) {
-            is ConnectionState.Connected -> s.serverId
-            else -> 0L
-        }
+    val serverId: Long get() = session.currentServerId
+    val serverName: String get() = session.currentServerName.orEmpty()
+    val isPlaintext: Boolean get() = session.isPlaintext
 
     init {
-        // Observe connection state — load all users when connected
-        viewModelScope.launch {
-            session.state.collect { state ->
-                val isConnected = state is ConnectionState.Connected
-                val wasConnected = _uiState.value.connected
-                _uiState.update { it.copy(connected = isConnected) }
-                if (isConnected && !wasConnected && _uiState.value.allUsers.isEmpty()) {
-                    loadUsers(_uiState.value.query)
-                }
-                if (isConnected && state is ConnectionState.Connected) {
-                    val server = servers.get(state.serverId)
-                    _uiState.update { it.copy(serverBaseDn = server?.baseDn ?: "") }
-                }
-            }
-        }
-
-        // Debounced server-side search. The first emission is the empty initial query,
-        // which the connection observer above already loads, so it is dropped here.
-        viewModelScope.launch {
-            queryFlow
-                .drop(1)
-                .debounce(SEARCH_DEBOUNCE_MS)
-                .distinctUntilChanged()
-                .collect { query -> loadUsers(query) }
+        searchJob = viewModelScope.launch {
+            session.state.first { it is ConnectionState.Connected }
+            load("")
         }
     }
 
-    /**
-     * Records the raw query in the UI state immediately (so the text field stays
-     * responsive) and pushes it into [queryFlow], whose debounced collector issues the
-     * LDAP search. Filtering happens on the directory server, not on the client.
-     */
+    /** The text field stays responsive; the LDAP search starts once typing pauses. */
     fun onQueryChange(query: String) {
-        _uiState.update { it.copy(query = query, error = null) }
-        queryFlow.value = query
+        _uiState.update { it.copy(query = query, loading = true, error = null) }
+        startSearch {
+            delay(SEARCH_DEBOUNCE_MS)
+            load(query)
+        }
     }
 
     /** Fetches the next page using the cookie returned by the previous search. */
     fun loadMore() {
         val state = _uiState.value
-        val cookie = state.nextCookie
-        if (cookie.isNullOrEmpty() || state.loading) return
-        viewModelScope.launch { loadUsers(state.query, append = true, cookie = cookie) }
+        if (state.nextCookie == null || state.loading) return
+        startSearch { load(state.query, state.users, state.nextCookie) }
     }
 
-    private suspend fun loadUsers(
+    /** Re-reads everything that is already on screen, not just the first page. */
+    fun refreshUsers() {
+        val state = _uiState.value
+        startSearch { load(state.query, minCount = state.users.size) }
+    }
+
+    private fun startSearch(block: suspend () -> Unit) {
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch { block() }
+    }
+
+    private suspend fun load(
         query: String,
-        append: Boolean = false,
-        cookie: String? = null
+        loaded: List<AdUser> = emptyList(),
+        cookie: String? = null,
+        minCount: Int = 0
     ) {
-        val state = session.state.value
-        if (state !is ConnectionState.Connected) {
-            _uiState.update {
-                it.copy(error = AdError(AdError.Kind.NETWORK, null, null, "Not connected"))
-            }
-            return
-        }
-
         _uiState.update { it.copy(loading = true, error = null) }
-
-        // The LDAP filter is built by SearchUsersImpl via Filter.create* helpers; the
-        // query is never concatenated into a filter string here.
-        directory.searchUsers(query = query, pageSize = PAGE_SIZE, cookie = cookie).fold(
-            onSuccess = { (users, nextCookie) ->
-                val merged = if (append) _uiState.value.allUsers + users else users
-                val hasMore = !nextCookie.isNullOrEmpty()
-                _uiState.update {
-                    it.copy(
-                        loading = false,
-                        allUsers = merged,
-                        users = merged,
-                        truncated = hasMore,
-                        hasMore = hasMore,
-                        nextCookie = nextCookie,
-                        // Sync selected user with fresh data so UI shows updated enabled status
-                        selected = it.selected?.let { sel ->
-                            merged.find { u ->
-                                u.dn == sel.dn ||
-                                    (sel.sAMAccountName != null && u.sAMAccountName == sel.sAMAccountName)
-                            } ?: sel
-                        }
-                    )
-                }
-            },
-            onFailure = { e ->
-                val error = if (e is AdError) e else AdError(AdError.Kind.UNKNOWN, null, null, e.message)
-                _uiState.update { it.copy(loading = false, error = error) }
+        var users = loaded
+        var next = cookie
+        do {
+            val (page, nextCookie) = directory.searchUsers(query.trim(), PAGE_SIZE, next).getOrElse { e ->
+                _uiState.update { it.copy(loading = false, error = e.toAdError()) }
+                return
             }
-        )
+            users = users + page
+            next = nextCookie?.ifEmpty { null }
+        } while (next != null && users.size < minCount)
+
+        val sorted = users.distinctBy { it.dn }.sortedBy { it.title.lowercase() }
+        _uiState.update { state ->
+            state.copy(
+                loading = false,
+                users = sorted,
+                nextCookie = next,
+                // Keep the open card in sync with fresh data; the DN changes after a rename.
+                // Close it when the user is gone: its DN is stale and every action would fail.
+                selected = state.selected?.let { sel ->
+                    sorted.find {
+                        it.dn == sel.dn || (sel.sAMAccountName != null && it.sAMAccountName == sel.sAMAccountName)
+                    }
+                }
+            )
+        }
     }
 
     fun selectUser(user: AdUser) {
         _uiState.update { it.copy(selected = user) }
-    }
-
-    fun refreshUsers() {
-        viewModelScope.launch { loadUsers(_uiState.value.query) }
     }
 
     fun clearSelection() {

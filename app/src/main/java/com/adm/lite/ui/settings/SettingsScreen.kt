@@ -16,64 +16,75 @@
 
 package com.adm.lite.ui.settings
 
-import android.widget.Toast
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.adm.lite.BuildConfig
 import com.adm.lite.R
+import com.adm.lite.data.prefs.AppSettings
+import com.adm.lite.data.prefs.TIMEOUT_RANGE_MS
+import com.adm.lite.ldap.cnFromDn
+import com.adm.lite.ldap.parseCertificates
+import com.adm.lite.ui.common.BackButton
+import com.adm.lite.ui.common.MaxContentWidth
+import com.adm.lite.ui.common.SectionTitle
+import com.adm.lite.ui.common.screenBarColors
+import com.adm.lite.ui.common.screenColor
+import com.adm.lite.ui.common.segmentColors
+import java.io.IOException
+import java.security.cert.CertificateException
+import java.text.DateFormat
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     onBack: () -> Unit,
@@ -81,332 +92,292 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(factory = factory)
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-
-    // Confirmation dialog state
-    var showSecureChannelDialog by remember { mutableStateOf(false) }
-    var showTrustAllDialog by remember { mutableStateOf(false) }
-
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
-
-    val exportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        uri?.let {
-            scope.launch {
-                try {
-                    val backup = viewModel.exportData()
-                    withContext(Dispatchers.IO) {
-                        context.contentResolver.openOutputStream(it)?.use { os ->
-                            os.write(backup.toJson().toByteArray())
-                        } ?: throw IllegalStateException("Cannot write file")
-                    }
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.export_success),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.export_error, e.message),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
-
-    val importLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        uri?.let {
-            scope.launch {
-                try {
-                    val json = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(it)?.use { inp ->
-                            inp.bufferedReader().readText()
-                        } ?: throw IllegalStateException("Cannot read file")
-                    }
-                    val count = viewModel.importData(json).getOrThrow()
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.import_success, count),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } catch (e: Exception) {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.import_error, e.message),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
-    }
+    val snackbar = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = screenColor,
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
-            TopAppBar(
+            LargeFlexibleTopAppBar(
                 title = { Text(stringResource(R.string.settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.action_back)
-                        )
-                    }
-                }
+                navigationIcon = { BackButton(onBack) },
+                colors = screenBarColors(),
+                scrollBehavior = scrollBehavior
             )
         }
-    ) { paddingValues ->
-        Column(
+    ) { padding ->
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+                .padding(padding)
+                .verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.TopCenter
         ) {
-            // ── Security Section ──
-            SectionHeader(stringResource(R.string.settings_security))
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Require secure channel switch
-            SettingsSwitch(
-                label = stringResource(R.string.settings_secure_channel),
-                checked = state.requireSecureChannelForPassword,
-                onCheckedChange = { showSecureChannelDialog = true },
-                checkedLabel = "ON",
-                uncheckedLabel = "OFF"
-            )
-
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Trust all certificates switch (red accent)
-            SettingsSwitch(
-                label = stringResource(R.string.settings_trust_all),
-                checked = state.trustAllCertificates,
-                onCheckedChange = { showTrustAllDialog = true },
-                checkedColor = Color.Red
-            )
-
-            // Custom CA PEM
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = stringResource(R.string.settings_custom_ca),
-                style = MaterialTheme.typography.labelMedium,
-                color = Color.Gray
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            OutlinedTextField(
-                value = state.customCaPem ?: "",
-                onValueChange = { viewModel.setCustomCaPem(it.ifBlank { null }) },
-                modifier = Modifier.fillMaxWidth(),
-                minLines = 3,
-                maxLines = 6,
-                shape = RoundedCornerShape(12.dp),
-                placeholder = { Text("-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----") }
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // ── Network Section ──
-            SectionHeader(stringResource(R.string.settings_network))
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Connect timeout
-            TimeoutField(
-                label = stringResource(R.string.settings_connect_timeout),
-                value = state.connectTimeoutMs,
-                onValueChange = { viewModel.setConnectTimeout(it) }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // Response timeout
-            TimeoutField(
-                label = stringResource(R.string.settings_response_timeout),
-                value = state.responseTimeoutMs,
-                onValueChange = { viewModel.setResponseTimeout(it) }
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // ── Data Section ──
-            SectionHeader(stringResource(R.string.settings_data))
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Column(
+                modifier = Modifier
+                    .widthIn(max = MaxContentWidth)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 32.dp)
             ) {
-                OutlinedButton(
-                    onClick = { exportLauncher.launch("adm_backup.json") },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.settings_export))
-                }
-                OutlinedButton(
-                    onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.settings_import))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // ── About Section ──
-            SectionHeader(stringResource(R.string.settings_app_version))
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "ADM Lite v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                style = MaterialTheme.typography.bodyLarge
-            )
-
-            Spacer(modifier = Modifier.height(32.dp))
-        }
-    }
-
-    // ── Confirmation Dialogs ──
-
-    if (showSecureChannelDialog) {
-        AlertDialog(
-            onDismissRequest = { showSecureChannelDialog = false },
-            title = { Text(stringResource(R.string.settings_secure_channel)) },
-            text = { Text(stringResource(R.string.settings_secure_channel_warning)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setRequireSecureChannel(!state.requireSecureChannelForPassword)
-                    showSecureChannelDialog = false
-                }) {
-                    Text(stringResource(R.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showSecureChannelDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showTrustAllDialog) {
-        AlertDialog(
-            onDismissRequest = { showTrustAllDialog = false },
-            title = { Text(stringResource(R.string.settings_trust_all)) },
-            text = { Text(stringResource(R.string.settings_trust_all_warning)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.setTrustAllCertificates(!state.trustAllCertificates)
-                    showTrustAllDialog = false
-                }) {
-                    Text(stringResource(R.string.action_ok))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showTrustAllDialog = false }) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        fontWeight = FontWeight.Bold
-    )
-}
-
-@Composable
-private fun SettingsSwitch(
-    label: String,
-    checked: Boolean,
-    onCheckedChange: () -> Unit,
-    checkedColor: Color = MaterialTheme.colorScheme.primary,
-    checkedLabel: String = "ON",
-    uncheckedLabel: String = "OFF"
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors()
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = label, fontWeight = FontWeight.Medium)
+                SecuritySection(state, viewModel, snackbar)
+                NetworkSection(state, viewModel)
+                DataSection(viewModel, snackbar)
                 Text(
-                    text = if (checked) checkedLabel else uncheckedLabel,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.Gray
+                    text = "${stringResource(R.string.app_name)} ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(top = 32.dp)
                 )
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = { onCheckedChange() },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = checkedColor
-                )
-            )
         }
     }
 }
 
-@Composable
-private fun TimeoutField(
-    label: String,
-    value: Int,
-    onValueChange: (Int) -> Unit
-) {
-    // Survives configuration change via saved instance state. The `value` key stays so that an
-    // incoming settings change (DataStore finishes loading after the first composition) is still
-    // reflected in the field; without it the box would keep showing the default timeout.
-    var text by rememberSaveable(value) { mutableStateOf(value.toString()) }
-    var error by remember { mutableStateOf<String?>(null) }
+/** A dangerous setting waiting for confirmation. */
+private class Confirmation(val title: Int, val text: Int, val apply: () -> Unit)
 
-    Column {
-        OutlinedTextField(
-            value = text,
-            onValueChange = { newValue ->
-                text = newValue
-                val parsed = newValue.toIntOrNull()
-                error = when {
-                    parsed == null && newValue.isNotEmpty() -> "Must be a number"
-                    parsed != null && (parsed < 1000 || parsed > 120000) -> "Must be 1000..120000"
-                    else -> null
-                }
-                if (parsed != null && parsed in 1000..120000) {
-                    onValueChange(parsed)
+@Composable
+private fun SecuritySection(state: AppSettings, viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
+    var confirmation by remember { mutableStateOf<Confirmation?>(null) }
+
+    SectionTitle(R.string.settings_security)
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        // Only the change that weakens protection asks for confirmation.
+        SwitchRow(R.string.settings_secure_channel, state.requireSecureChannelForPassword, 0) { enable ->
+            if (enable) {
+                viewModel.setRequireSecureChannel(true)
+            } else {
+                confirmation = Confirmation(
+                    R.string.settings_secure_channel, R.string.settings_secure_channel_warning
+                ) { viewModel.setRequireSecureChannel(false) }
+            }
+        }
+        SwitchRow(R.string.settings_trust_all, state.trustAllCertificates, 1) { enable ->
+            if (enable) {
+                confirmation = Confirmation(
+                    R.string.settings_trust_all, R.string.settings_trust_all_warning
+                ) { viewModel.setTrustAllCertificates(true) }
+            } else {
+                viewModel.setTrustAllCertificates(false)
+            }
+        }
+        CertificateRow(state.customCaPem, viewModel, snackbar)
+    }
+
+    confirmation?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { confirmation = null },
+            title = { Text(stringResource(pending.title)) },
+            text = { Text(stringResource(pending.text)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    pending.apply()
+                    confirmation = null
+                }) {
+                    Text(
+                        text = stringResource(
+                            if (pending.title == R.string.settings_trust_all) R.string.action_toggle_enable
+                            else R.string.action_toggle_disable
+                        ),
+                        color = MaterialTheme.colorScheme.error
+                    )
                 }
             },
-            label = { Text(label) },
-            suffix = { Text(stringResource(R.string.unit_millis)) },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            isError = error != null,
-            supportingText = error?.let { { Text(it, color = Color.Red) } },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp)
+            dismissButton = {
+                TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
         )
     }
+}
+
+@Composable
+private fun SwitchRow(label: Int, checked: Boolean, index: Int, onCheckedChange: (Boolean) -> Unit) {
+    SegmentedListItem(
+        colors = segmentColors(),
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        shapes = ListItemDefaults.segmentedShapes(index, 3),
+        trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+        modifier = Modifier.semantics { role = Role.Switch }
+    ) {
+        Text(stringResource(label))
+    }
+}
+
+@Composable
+private fun CertificateRow(pem: String?, viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val clipboard = LocalClipboard.current
+    val invalid = stringResource(R.string.settings_ca_invalid)
+
+    suspend fun save(bytes: ByteArray) {
+        viewModel.setCaCertificate(bytes).onFailure { snackbar.showSnackbar(invalid) }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    save(context.contentResolver.readAll(uri))
+                } catch (e: IOException) {
+                    snackbar.showSnackbar(e.message ?: invalid)
+                }
+            }
+        }
+    }
+
+    SegmentedListItem(
+        colors = segmentColors(),
+        shapes = ListItemDefaults.segmentedShapes(2, 3),
+        supportingContent = {
+            Column {
+                Text(if (pem == null) stringResource(R.string.settings_ca_none) else describeCertificates(pem))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Certificates come with all kinds of MIME types, so the picker shows every file.
+                    TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
+                        Text(stringResource(R.string.settings_ca_file))
+                    }
+                    TextButton(onClick = {
+                        scope.launch {
+                            val text = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.coerceToText(context)
+                            save(text?.toString().orEmpty().toByteArray())
+                        }
+                    }) {
+                        Text(stringResource(R.string.settings_ca_paste))
+                    }
+                    if (pem != null) {
+                        TextButton(onClick = viewModel::removeCaCertificate) {
+                            Text(stringResource(R.string.settings_ca_remove), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Text(stringResource(R.string.settings_custom_ca))
+    }
+}
+
+@Composable
+private fun describeCertificates(pem: String): String {
+    val certificates = remember(pem) {
+        try {
+            parseCertificates(pem.toByteArray())
+        } catch (e: CertificateException) {
+            emptyList()
+        }
+    }
+    if (certificates.isEmpty()) return stringResource(R.string.settings_ca_invalid)
+    val dates = DateFormat.getDateInstance(DateFormat.MEDIUM)
+    return certificates.map {
+        stringResource(R.string.settings_ca_until, cnFromDn(it.subjectX500Principal.name), dates.format(it.notAfter))
+    }.joinToString("\n")
+}
+
+@Composable
+private fun NetworkSection(state: AppSettings, viewModel: SettingsViewModel) {
+    SectionTitle(R.string.settings_network)
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        TimeoutRow(R.string.settings_connect_timeout, state.connectTimeoutMs, 0, viewModel::setConnectTimeout)
+        TimeoutRow(R.string.settings_response_timeout, state.responseTimeoutMs, 1, viewModel::setResponseTimeout)
+    }
+}
+
+@Composable
+private fun TimeoutRow(label: Int, valueMs: Int, index: Int, onChange: (Int) -> Unit) {
+    var seconds by remember(valueMs) { mutableFloatStateOf(valueMs / 1000f) }
+    val name = stringResource(label)
+    SegmentedListItem(
+        colors = segmentColors(),
+        shapes = ListItemDefaults.segmentedShapes(index, 2),
+        trailingContent = { Text(stringResource(R.string.settings_seconds, seconds.roundToInt())) },
+        supportingContent = {
+            Slider(
+                value = seconds,
+                onValueChange = { seconds = it },
+                onValueChangeFinished = { onChange(seconds.roundToInt() * 1000) },
+                valueRange = TIMEOUT_RANGE_MS.first / 1000f..TIMEOUT_RANGE_MS.last / 1000f,
+                modifier = Modifier.semantics { contentDescription = name }
+            )
+        }
+    ) {
+        Text(name)
+    }
+}
+
+@Composable
+private fun DataSection(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
+    val scope = rememberCoroutineScope()
+    val resolver = LocalContext.current.contentResolver
+    val resources = LocalResources.current
+
+    /** Runs [block] and shows the message it returns, or [errorRes] with the reason. */
+    fun run(errorRes: Int, block: suspend () -> String) {
+        scope.launch {
+            val message = try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                resources.getString(errorRes, e.message ?: e.javaClass.simpleName)
+            }
+            snackbar.showSnackbar(message)
+        }
+    }
+
+    val exporter = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            run(R.string.export_error) {
+                resolver.writeAll(uri, viewModel.exportData().toJson().toByteArray())
+                resources.getString(R.string.export_success)
+            }
+        }
+    }
+    val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            run(R.string.import_error) {
+                val result = viewModel.importData(String(resolver.readAll(uri))).getOrThrow()
+                resources.getString(
+                    if (result.skippedUnsafe) R.string.import_skipped_unsafe else R.string.import_success,
+                    result.servers
+                )
+            }
+        }
+    }
+
+    SectionTitle(R.string.settings_data)
+    Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        SegmentedListItem(
+            colors = segmentColors(),
+            onClick = { exporter.launch("adm_backup.json") },
+            shapes = ListItemDefaults.segmentedShapes(0, 2),
+            supportingContent = { Text(stringResource(R.string.settings_export_hint)) }
+        ) {
+            Text(stringResource(R.string.settings_export))
+        }
+        SegmentedListItem(
+            colors = segmentColors(),
+            // Many file managers do not know the JSON type and would grey the backup out.
+            onClick = { importer.launch(arrayOf("*/*")) },
+            shapes = ListItemDefaults.segmentedShapes(1, 2),
+            supportingContent = { Text(stringResource(R.string.settings_import_hint)) }
+        ) {
+            Text(stringResource(R.string.settings_import))
+        }
+    }
+}
+
+private suspend fun ContentResolver.readAll(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+    openInputStream(uri)?.use { it.readBytes() } ?: throw IOException("Cannot read file")
+}
+
+private suspend fun ContentResolver.writeAll(uri: Uri, bytes: ByteArray) = withContext(Dispatchers.IO) {
+    // "wt" truncates: overwriting a longer backup must not leave its tail behind.
+    openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw IOException("Cannot write file")
 }

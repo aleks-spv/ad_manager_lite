@@ -16,7 +16,11 @@
 
 package com.adm.lite.model
 
-enum class TlsMode { LDAPS, START_TLS, PLAIN }
+enum class TlsMode(val label: String, val defaultPort: Int, val globalCatalogPort: Int) {
+    LDAPS("LDAPS", 636, 3269),
+    START_TLS("StartTLS", 389, 3268),
+    PLAIN("LDAP", 389, 3268)
+}
 
 data class AdServer(
     val id: Long = 0,
@@ -40,7 +44,9 @@ data class AdUser(
     val enabled: Boolean,
     val lockedOut: Boolean,
     val groups: List<String> = emptyList()
-)
+) {
+    val title: String get() = displayName ?: sAMAccountName ?: dn
+}
 
 data class AdGroup(
     val dn: String,
@@ -53,6 +59,9 @@ sealed interface ConnectionState {
     data class Connected(val serverId: Long, val boundAs: String) : ConnectionState
     data class Failed(val error: AdError) : ConnectionState
 }
+
+fun Throwable.toAdError(): AdError =
+    this as? AdError ?: AdError(AdError.Kind.UNKNOWN, null, null, message)
 
 data class AdError(
     val kind: Kind,
@@ -72,6 +81,7 @@ data class AdError(
         MUST_CHANGE_PASSWORD,
         INSUFFICIENT_RIGHTS,
         NOT_FOUND,
+        ALREADY_EXISTS,
         INSECURE_CHANNEL,
         TIMEOUT,
         VALIDATION,

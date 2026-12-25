@@ -16,8 +16,10 @@
 
 package com.adm.lite.ui.servers
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.adm.lite.R
 import com.adm.lite.data.repo.ServerRepository
 import com.adm.lite.model.AdServer
 import com.adm.lite.model.TlsMode
@@ -34,20 +36,15 @@ class ServersViewModel(
 ) : ViewModel() {
 
     data class UiState(
-        val servers: List<AdServer> = emptyList(),
+        /** Null until the database answers, so the empty state does not flash on start. */
+        val servers: List<AdServer>? = null,
         val editing: AdServer? = null,
         val fieldErrors: Map<String, Int?> = emptyMap(),
         val saving: Boolean = false,
-        val saveError: String? = null
-    ) {
-        companion object {
-            fun newEditing(server: AdServer): UiState = UiState(
-                servers = emptyList(),
-                editing = server.copy(),
-                fieldErrors = emptyMap()
-            )
-        }
-    }
+        val saveError: String? = null,
+        /** The server being edited already has a password in the credential store. */
+        val passwordStored: Boolean = false
+    )
 
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -73,6 +70,7 @@ class ServersViewModel(
                     bindDn = "",
                     rememberPassword = false
                 ),
+                passwordStored = false,
                 fieldErrors = emptyMap()
             )
         }
@@ -81,7 +79,8 @@ class ServersViewModel(
     fun startEdit(server: AdServer) {
         _uiState.update {
             it.copy(
-                editing = server.copy(),
+                editing = server,
+                passwordStored = server.rememberPassword,
                 fieldErrors = emptyMap()
             )
         }
@@ -95,7 +94,16 @@ class ServersViewModel(
             "port" -> editing.copy(port = value.toIntOrNull() ?: 0)
             "baseDn" -> editing.copy(baseDn = value)
             "bindDn" -> editing.copy(bindDn = value)
-            "tlsMode" -> editing.copy(tlsMode = TlsMode.valueOf(value))
+            "tlsMode" -> {
+                val mode = TlsMode.valueOf(value)
+                // The port follows the mode only while it is still the standard one.
+                val port = when (editing.port) {
+                    editing.tlsMode.defaultPort -> mode.defaultPort
+                    editing.tlsMode.globalCatalogPort -> mode.globalCatalogPort
+                    else -> editing.port
+                }
+                editing.copy(tlsMode = mode, port = port)
+            }
             "rememberPassword" -> editing.copy(rememberPassword = value.toBooleanStrictOrNull() ?: editing.rememberPassword)
             else -> return
         }
@@ -110,7 +118,9 @@ class ServersViewModel(
     }
 
     fun save(password: String?) {
-        val editing = _uiState.value.editing ?: return
+        val editing = _uiState.value.editing?.run {
+            copy(name = name.trim(), host = host.trim(), baseDn = baseDn.trim(), bindDn = bindDn.trim())
+        } ?: return
 
         val errors = mutableMapOf<String, Int?>()
 
@@ -123,12 +133,17 @@ class ServersViewModel(
         val portError = Validators.validatePort(editing.port.toString())
         if (portError != null) errors["port"] = portError
 
-        if (editing.baseDn.isBlank()) {
-            errors["baseDn"] = com.adm.lite.R.string.error_invalid_base_dn
-        }
+        val baseDnError = Validators.validateBaseDn(editing.baseDn)
+        if (baseDnError != null) errors["baseDn"] = baseDnError
 
         if (editing.bindDn.isBlank()) {
-            errors["bindDn"] = com.adm.lite.R.string.error_invalid_bind_dn
+            errors["bindDn"] = R.string.validation_required
+        }
+
+        // An empty box means "keep the stored password", so one has to exist.
+        val newPassword = password?.ifEmpty { null }
+        if (editing.rememberPassword && newPassword == null && !_uiState.value.passwordStored) {
+            errors["password"] = R.string.validation_required
         }
 
         val hasErrors = errors.isNotEmpty()
@@ -138,12 +153,14 @@ class ServersViewModel(
         _uiState.update { it.copy(saving = true, saveError = null) }
         viewModelScope.launch {
             try {
-                val rememberPassword = !password.isNullOrBlank()
-                val serverToSave = editing.copy(rememberPassword = rememberPassword)
-                repository.save(serverToSave, if (rememberPassword) password else null)
+                repository.save(editing, newPassword)
                 cancelEdit()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SQLiteConstraintException) {
+                _uiState.update {
+                    it.copy(saving = false, fieldErrors = mapOf("name" to R.string.error_server_name_taken))
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(

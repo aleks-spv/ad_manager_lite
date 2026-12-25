@@ -39,20 +39,15 @@ class AdmViewModelFactory(private val container: AppContainer) : ViewModelProvid
             modelClass.isAssignableFrom(ConnectViewModel::class.java) ->
                 ConnectViewModel(
                     container.serverRepository,
-                    container.ldapSession,
-                    container.directoryRepository
+                    container.ldapSession
                 )
             modelClass.isAssignableFrom(UsersViewModel::class.java) ->
                 UsersViewModel(
                     container.directoryRepository,
-                    container.serverRepository,
                     container.ldapSession
                 )
             modelClass.isAssignableFrom(UserActionsViewModel::class.java) ->
-                UserActionsViewModel(
-                    container.directoryRepository,
-                    container.settingsStore
-                )
+                UserActionsViewModel(container.directoryRepository)
             modelClass.isAssignableFrom(ServersViewModel::class.java) ->
                 ServersViewModel(
                     container.serverRepository

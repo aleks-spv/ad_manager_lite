@@ -20,11 +20,13 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.rememberNavController
 import com.adm.lite.di.AdmViewModelFactory
 import com.adm.lite.ui.nav.AdmNavGraph
 import com.adm.lite.ui.theme.AdmLiteTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,5 +44,13 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // The session holds the administrator password: drop it with the app, but not on rotation.
+        if (isChangingConfigurations) return
+        val session = (application as AdmApplication).container.ldapSession
+        CoroutineScope(Dispatchers.IO).launch { session.disconnect() }
     }
 }
