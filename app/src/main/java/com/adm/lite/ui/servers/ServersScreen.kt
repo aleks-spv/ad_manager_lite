@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.plus
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -132,14 +131,6 @@ private fun ServerList(
         }
     ) { padding ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            if (servers != null && servers.isEmpty()) {
-                EmptyState(
-                    icon = DnsIcon,
-                    title = stringResource(R.string.server_empty_title),
-                    text = stringResource(R.string.server_empty_text),
-                    modifier = Modifier.padding(padding)
-                )
-            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -148,6 +139,16 @@ private fun ServerList(
                 contentPadding = padding + PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
             ) {
+                // Inside the list, not behind it: covered content is invisible to screen readers.
+                if (servers != null && servers.isEmpty()) {
+                    item {
+                        EmptyState(
+                            icon = DnsIcon,
+                            title = stringResource(R.string.server_empty_title),
+                            text = stringResource(R.string.server_empty_text)
+                        )
+                    }
+                }
                 itemsIndexed(servers.orEmpty(), key = { _, server -> server.id }) { index, server ->
                     SegmentedListItem(
                         colors = segmentColors(),
