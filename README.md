@@ -13,6 +13,23 @@
 
 ADM Lite is a native Android application for IT administrators who need to manage Active Directory users and groups on the go. Connect to one or more AD servers, search users, change passwords, modify group memberships, rename accounts, and toggle account states — all from a clean Material 3 interface.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/light-servers.png" width="200" alt="Servers"><br>Servers</td>
+    <td align="center"><img src="docs/screenshots/light-users.png" width="200" alt="Users"><br>Users</td>
+    <td align="center"><img src="docs/screenshots/light-card.png" width="200" alt="User card"><br>User card</td>
+    <td align="center"><img src="docs/screenshots/light-groups.png" width="200" alt="Groups"><br>Groups</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/dark-connect.png" width="200" alt="Connect"><br>Connect</td>
+    <td align="center"><img src="docs/screenshots/dark-editor.png" width="200" alt="Server editor"><br>Server editor</td>
+    <td align="center"><img src="docs/screenshots/dark-users.png" width="200" alt="Users, dark theme"><br>Users, dark theme</td>
+    <td align="center"><img src="docs/screenshots/dark-settings.png" width="200" alt="Settings"><br>Settings</td>
+  </tr>
+</table>
+
 ## Features
 
 ### Server Management
