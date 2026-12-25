@@ -48,9 +48,9 @@ password change and admin reset are refused on a `PLAIN` connection with
 
 | Dependency | Version |
 |------------|---------|
-| UnboundID LDAP SDK | 7.0.5 |
+| UnboundID LDAP SDK | 7.0.7 |
 | AndroidX Security-crypto / Keystore | platform |
-| Jetpack Compose / Material 3 | BOM 2026.08 |
+| Jetpack Compose / Material 3 | BOM 2026.12 |
 
 `android:usesCleartextTraffic="false"` and a `networkSecurityConfig` are set in the
 manifest. The only manifest permission used is `INTERNET`.
