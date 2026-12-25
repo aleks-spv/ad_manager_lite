@@ -31,12 +31,25 @@ android {
         applicationId = "com.adm.lite"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.1.1"
+    }
+
+    signingConfigs {
+        create("release") {
+            // Set only by the release workflow; without them the release APK stays unsigned.
+            System.getenv("ADM_KEYSTORE")?.let { path ->
+                storeFile = rootProject.file(path)
+                storePassword = System.getenv("ADM_KEYSTORE_PASSWORD")
+                keyAlias = "adm-lite"
+                keyPassword = storePassword
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

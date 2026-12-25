@@ -57,6 +57,7 @@ ADM Lite is a native Android application for IT administrators who need to manag
 - **Secure channel enforcement** — require TLS for password change operations
 - **Connection timeouts** — configurable connect and response timeouts
 - **Data export/import** — backup and restore server configurations as JSON
+- **Update check** — looks for a new release on GitHub once a day or on request, and offers to download it
 
 ## Architecture
 
@@ -68,7 +69,8 @@ com.adm.lite/
 │   ├── crypto/                # Android Keystore credential encryption
 │   ├── db/                    # Room database (server persistence)
 │   ├── prefs/                 # DataStore preferences (app settings)
-│   └── repo/                  # Server repository (data layer)
+│   ├── repo/                  # Server repository (data layer)
+│   └── update/                # Update check against GitHub Releases
 ├── di/                        # Manual dependency injection
 ├── ldap/
 │   ├── AdAttributeCodec.kt    # AD attribute encoding (unicodePwd)
@@ -94,6 +96,7 @@ com.adm.lite/
     ├── servers/               # Server list + editor
     ├── settings/              # App settings
     ├── theme/                 # Material 3 theme
+    ├── update/                # Update dialog
     └── users/                 # User list + search
 ```
 
@@ -139,12 +142,12 @@ com.adm.lite/
 ```bash
 # Clone the repository
 git clone https://github.com/aleks-spv/ad_manager_lite.git
-cd active-directory-apk
+cd ad_manager_lite
 
 # Debug build
 ./gradlew assembleDebug
 
-# Release build (requires signing config)
+# Release build (unsigned; releases are signed on GitHub)
 ./gradlew assembleRelease
 ```
 
@@ -158,25 +161,43 @@ cd active-directory-apk
 
 ### Install
 
-```bash
-adb install app/build/outputs/apk/debug/app-debug.apk
+Download the APK from the [latest release](https://github.com/aleks-spv/ad_manager_lite/releases/latest). Every release since 1.1.1 is signed with the same key; SHA-256 of the certificate:
+
 ```
+83:F2:6E:17:33:D1:AA:AD:D9:5B:BB:2B:88:7A:25:A4:E5:23:5D:00:40:9D:56:FE:5D:63:AC:C3:7E:13:30:22
+```
+
+Version 1.1.0 and older were debug builds with another signature, so Android cannot update them in place: export your servers in Settings, uninstall the old app, install the new one and import them. Passwords are not exported.
+
+A local debug build is installed with `adb install app/build/outputs/apk/debug/app-debug.apk`.
+
+### Release
+
+1. Raise `versionCode` and `versionName` in `app/build.gradle.kts` and push to `main`
+2. Tag the commit; the message becomes the release notes and is shown in the app:
+
+```bash
+git tag -a v1.2 -m "What changed"
+git push origin v1.2
+```
+
+GitHub Actions then runs tests and lint, builds and signs the APK, checks its certificate, runs it on an emulator, and publishes the release only if everything passed.
 
 ## Configuration
 
 ### Connecting to Active Directory
 
-1. Open the app and tap **+** to add a server
+1. Open the app and tap **Add Server**
 2. Enter your AD server details:
    - **Name** — display name for this server
    - **Host** — hostname or IP (e.g., `dc01.example.com`)
-   - **Port** — typically `636` (LDAPS), `389` (START TLS), or `389` (plain)
+   - **TLS Mode** — LDAPS / StartTLS / LDAP (plain)
+   - **Port** — filled in by the TLS mode: `636` (LDAPS) or `389` (StartTLS, plain); the Global Catalog ports are in the list
    - **Base DN** — search base (e.g., `DC=example,DC=com`)
-   - **Bind DN** — admin account (e.g., `CN=Admin,OU=Users,DC=example,DC=com`)
-   - **Password** — bind password (encrypted with Android Keystore if "Remember" is checked)
-   - **TLS Mode** — LDAPS / START TLS / Plain
+   - **Login** — admin account (e.g., `admin@example.com`, `EXAMPLE\admin` or a full DN)
+   - **Password** — asked only if "Remember password" is on; encrypted with Android Keystore
 
-3. Tap **Save**, then **Connect**
+3. Tap **Save**, open the server and tap **Connect**
 
 ### Security Settings
 
@@ -184,7 +205,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 |---------|---------|-------------|
 | Require secure channel for password | **On** | Block password changes over unencrypted connections |
 | Trust all certificates | **Off** | Skip TLS certificate validation (use only in lab environments) |
-| Custom CA PEM | Empty | Paste your organization's root CA certificate for internal PKI |
+| Company CA certificate | Empty | Your organization's root CA for internal PKI: pick a file (PEM or DER) or paste the PEM |
 
 > **Note:** Even with "Require secure channel" disabled, Active Directory itself will refuse `unicodePwd` writes over unencrypted connections (except AD LDS with specific configuration).
 
@@ -192,7 +213,7 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 
 | Permission | Purpose |
 |------------|---------|
-| `INTERNET` | LDAP connection to AD servers |
+| `INTERNET` | LDAP connection to AD servers, update check on GitHub |
 
 ## Testing
 
@@ -206,6 +227,9 @@ The test suite covers:
 - Security policy: secure-channel enforcement and export/import of credentials
 - Domain model validators, error mapping, Room DAO, settings store
 - Android Keystore credential codec (Robolectric)
+- Screens and navigation, update check
+
+Before a release is published, its signed APK is also started on an emulator, see `.github/smoke.py`.
 
 ## Export / Import
 
@@ -231,7 +255,7 @@ Backup your server configurations via **Settings → Export**. The exported JSON
 - Passwords are encrypted at rest using **AES-256-GCM** via Android Keystore
 - Credentials never leave the device
 - TLS certificate validation is enforced by default
-- No analytics, telemetry, or network calls beyond LDAP
+- No analytics or telemetry. Besides LDAP the app only asks the GitHub API for its latest release, once a day or on request; nothing about you or your servers is sent
 
 ### Security considerations
 

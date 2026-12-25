@@ -1,0 +1,117 @@
+name: Release
+
+# git tag -a v1.2 -m "What changed" && git push origin v1.2
+on:
+  push:
+    tags: [ 'v*' ]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
+  # The only job that sees the signing key: no third-party actions here.
+  build:
+    name: Build and sign
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check that the tag matches versionName
+        run: |
+          version=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match versionName $version"
+            exit 1
+          fi
+
+      - name: Build toolchain image
+        run: docker build -t adm-build:local build-env
+
+      - name: Build signed APK
+        env:
+          ADM_KEYSTORE: build-env/home/release.p12
+          ADM_KEYSTORE_BASE64: ${{ secrets.ADM_KEYSTORE_BASE64 }}
+          ADM_KEYSTORE_PASSWORD: ${{ secrets.ADM_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p build-env/home release
+          trap 'rm -f "$ADM_KEYSTORE"' EXIT
+          base64 -d <<< "$ADM_KEYSTORE_BASE64" > "$ADM_KEYSTORE"
+          ./build-env/build.sh assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "release/adm-lite-${GITHUB_REF_NAME#v}.apk"
+          gzip -c app/build/outputs/mapping/release/mapping.txt > release/mapping.txt.gz
+
+      # Android refuses an update signed with another key, so a changed key must never ship.
+      - name: Check the signing certificate
+        env:
+          CERT_SHA256: '83f26e1733d1aaadd95bbb2b887a25a4e5235d00409d56fe5d63acc37e133022'
+        run: |
+          docker run --rm -v "$PWD/release:/work" adm-build:local sh -c \
+            '"$ANDROID_HOME"/build-tools/36.0.0/apksigner verify --print-certs /work/*.apk' | tee certs.txt
+          grep -q "certificate SHA-256 digest: $CERT_SHA256" certs.txt
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 14
+
+  # R8 can break what works in a debug build, so the very APK being published is run first.
+  smoke:
+    name: Run on emulator
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+
+      - name: Smoke test
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_6
+          script: python3 .github/smoke.py release/*.apk
+
+  publish:
+    name: Publish
+    needs: [ checks, smoke ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download APK
+        uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # checkout may leave a lightweight tag, which has no message to use as notes
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" release/* \
+            --verify-tag --title "Release $GITHUB_REF_NAME" --notes-from-tag

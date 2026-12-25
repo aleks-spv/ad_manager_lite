@@ -74,6 +74,12 @@ rm -rf build-env/.gradle/
 ADM_IMAGE=adm-build:v2 ./build-env/build.sh
 ```
 
+### `ADM_KEYSTORE`, `ADM_KEYSTORE_PASSWORD`
+
+Ключ подписи для `assembleRelease`: путь к файлу PKCS12 относительно корня проекта и пароль
+к нему, псевдоним ключа `adm-lite`. Без них release-APK собирается неподписанным. Для релизов
+их задаёт `.github/workflows/release.yml` из секретов репозитория.
+
 ## Проброс аргументов
 
 Все три скрипта пробрасывают оставшиеся аргументы в Gradle. Вот несколько примеров:

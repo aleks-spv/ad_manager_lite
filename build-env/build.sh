@@ -21,6 +21,8 @@ docker run --rm \
   -w /work \
   -e GRADLE_USER_HOME=/work/build-env/.gradle \
   -e HOME=/work/build-env/home \
+  -e ADM_KEYSTORE \
+  -e ADM_KEYSTORE_PASSWORD \
   "$IMAGE" \
   gradle assembleDebug --no-daemon --stacktrace --info "$@" 2>&1 | tee "$LOG_FILE"
 
